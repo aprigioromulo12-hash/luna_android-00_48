@@ -3,8 +3,11 @@ package com.faixa.luna0048
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -31,6 +34,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -44,14 +48,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
 
-private val BgDark = Color(0xFF070A0E)
-private val CardDark = Color(0xFF0D131A)
-private val BorderDark = Color(0xFF1A2C22)
-private val GreenNeon = Color(0xFF00FF66)
-private val MagentaNeon = Color(0xFFFF007F)
-private val CyanInfo = Color(0xFF38BDF8)
-private val TextMain = Color(0xFFE0F8E9)
-private val TextDim = Color(0xFF7DA58D)
+private val BgPhoenix = Color(0xFF090608)
+private val CardPhoenix = Color(0xFF140B0E)
+private val BorderPhoenix = Color(0xFF33181D)
+private val FlameOrange = Color(0xFFFF5500)
+private val EmberGold = Color(0xFFFFB300)
+private val FlameMagenta = Color(0xFFFF1E6E)
+private val CyanNoct = Color(0xFF38BDF8)
+private val TextWarm = Color(0xFFFFF3E6)
+private val TextEmberDim = Color(0xFFB89282)
+
+private data class VoiceChunk(val isLuna: Boolean, val text: String)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,15 +67,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
-                    background = BgDark,
-                    surface = CardDark,
-                    primary = GreenNeon,
+                    background = BgPhoenix,
+                    surface = CardPhoenix,
+                    primary = FlameOrange,
                     onPrimary = Color.Black,
-                    onBackground = TextMain,
-                    onSurface = TextMain
+                    onBackground = TextWarm,
+                    onSurface = TextWarm
                 )
             ) {
-                LunaScreen()
+                LababaPhoenixScreen()
             }
         }
     }
@@ -79,18 +86,42 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private fun splitDuoVoiceChunks(text: String, persona: VoicePersona): List<VoiceChunk> {
+    val clean = text.trim()
+    if (clean.isEmpty()) return emptyList()
+
+    if (persona == VoicePersona.LUNA) return listOf(VoiceChunk(true, clean))
+    if (persona == VoicePersona.NOCT) return listOf(VoiceChunk(false, clean))
+
+    val rawParts = clean
+        .split(Regex("(?<=[.!?\\n])\\s+"))
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+    if (rawParts.size <= 1) {
+        return listOf(VoiceChunk(true, clean))
+    }
+
+    return rawParts.mapIndexed { idx, part ->
+        VoiceChunk(isLuna = (idx % 2 == 0), text = part)
+    }
+}
+
 @Composable
-fun LunaScreen() {
+fun LababaPhoenixScreen() {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
     var engineType by remember {
         val saved = prefs.getString("engine_type", EngineType.MOTOR_INTERNO.name)
-        mutableStateOf(
-            EngineType.entries.firstOrNull { it.name == saved } ?: EngineType.MOTOR_INTERNO
-        )
+        mutableStateOf(EngineType.entries.firstOrNull { it.name == saved } ?: EngineType.MOTOR_INTERNO)
+    }
+    var voicePersona by remember {
+        val saved = prefs.getString("voice_persona", VoicePersona.DUO.name)
+        mutableStateOf(VoicePersona.entries.firstOrNull { it.name == saved } ?: VoicePersona.DUO)
     }
     var selectedBrainId by remember {
         mutableStateOf(prefs.getString("selected_brain_id", AVAILABLE_BRAINS.first().id) ?: AVAILABLE_BRAINS.first().id)
@@ -119,7 +150,10 @@ fun LunaScreen() {
     var showSettings by remember { mutableStateOf(false) }
     var showMemory by remember { mutableStateOf(false) }
     var showBrains by remember { mutableStateOf(false) }
+
     var speakingId by remember { mutableStateOf<Long?>(null) }
+    var activeVoiceLabel by remember { mutableStateOf("") }
+    val ttsQueue = remember { mutableListOf<VoiceChunk>() }
 
     var downloadingBrainId by remember { mutableStateOf<String?>(null) }
     var downloadProgress by remember { mutableFloatStateOf(0f) }
@@ -134,21 +168,79 @@ fun LunaScreen() {
         LunaEngine.isBrainDownloaded(context, selectedBrain)
     }
 
-    val tts = remember {
+    val ttsState = remember { mutableStateOf<TextToSpeech?>(null) }
+
+    fun speakNextChunk(msgId: Long) {
+        val engine = ttsState.value ?: return
+        if (ttsQueue.isEmpty()) {
+            speakingId = null
+            activeVoiceLabel = ""
+            return
+        }
+        val next = ttsQueue.removeAt(0)
+        if (next.isLuna) {
+            engine.setPitch(1.30f)
+            engine.setSpeechRate(1.16f)
+            activeVoiceLabel = "🌙 Luna"
+        } else {
+            engine.setPitch(0.78f)
+            engine.setSpeechRate(1.02f)
+            activeVoiceLabel = "🕶 Noct"
+        }
+        engine.speak(next.text, TextToSpeech.QUEUE_FLUSH, null, "msg_${msgId}_${ttsQueue.size}")
+    }
+
+    fun stopSpeaking() {
+        ttsQueue.clear()
+        ttsState.value?.stop()
+        speakingId = null
+        activeVoiceLabel = ""
+    }
+
+    fun startSpeaking(msgId: Long, fullText: String) {
+        stopSpeaking()
+        val chunks = splitDuoVoiceChunks(fullText, voicePersona)
+        if (chunks.isEmpty()) return
+        ttsQueue.addAll(chunks)
+        speakingId = msgId
+        speakNextChunk(msgId)
+    }
+
+    DisposableEffect(Unit) {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale("pt", "BR")
-                engine?.setSpeechRate(1.12f)
+                engine?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                    override fun onStart(utteranceId: String?) {}
+                    override fun onDone(utteranceId: String?) {
+                        mainHandler.post {
+                            val currentId = speakingId
+                            if (currentId != null && ttsQueue.isNotEmpty()) {
+                                speakNextChunk(currentId)
+                            } else {
+                                speakingId = null
+                                activeVoiceLabel = ""
+                            }
+                        }
+                    }
+                    @Deprecated("Deprecated in Java")
+                    override fun onError(utteranceId: String?) {
+                        mainHandler.post {
+                            ttsQueue.clear()
+                            speakingId = null
+                            activeVoiceLabel = ""
+                        }
+                    }
+                })
             }
         }
-        engine
-    }
-
-    DisposableEffect(Unit) {
+        ttsState.value = engine
         onDispose {
-            tts.stop()
-            tts.shutdown()
+            ttsQueue.clear()
+            engine.stop()
+            engine.shutdown()
+            ttsState.value = null
         }
     }
 
@@ -184,7 +276,7 @@ fun LunaScreen() {
 
     fun exportBackup() {
         val backup = JSONObject().apply {
-            put("app", "Luna 00_48 Android App Puro")
+            put("app", "Lababa Fenix - Criado por Beto & Faixa")
             put("pinned", JSONArray(pinnedMemories))
             put("messages", JSONArray().apply {
                 messages.forEach {
@@ -197,10 +289,10 @@ fun LunaScreen() {
         }.toString(2)
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Backup Luna 00_48")
+            putExtra(Intent.EXTRA_SUBJECT, "Backup Lababa Fenix")
             putExtra(Intent.EXTRA_TEXT, backup)
         }
-        context.startActivity(Intent.createChooser(intent, "Salvar backup da LUNA"))
+        context.startActivity(Intent.createChooser(intent, "Salvar backup do Lababà"))
     }
 
     fun sendMessage() {
@@ -228,6 +320,7 @@ fun LunaScreen() {
                         brain = selectedBrain,
                         threads = cpuThreads,
                         mode = selectedMode,
+                        persona = voicePersona,
                         pinnedMemories = pinnedMemories,
                         history = afterUser.dropLast(1),
                         userMsg = text,
@@ -240,6 +333,7 @@ fun LunaScreen() {
                         baseUrl = ollamaUrl,
                         model = ollamaModel,
                         mode = selectedMode,
+                        persona = voicePersona,
                         pinnedMemories = pinnedMemories,
                         history = afterUser.dropLast(1),
                         userMsg = text
@@ -275,7 +369,7 @@ fun LunaScreen() {
     }
 
     Scaffold(
-        containerColor = BgDark,
+        containerColor = BgPhoenix,
         modifier = Modifier
             .fillMaxSize()
             .statusBarsPadding()
@@ -290,25 +384,29 @@ fun LunaScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(CardDark)
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(CardPhoenix, Color(0xFF1F0D0F), CardPhoenix)
+                        )
+                    )
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "LUNA 00_48",
-                            color = GreenNeon,
+                            "🐦‍🔥 LABABÀ",
+                            color = EmberGold,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 15.sp
                         )
                         Spacer(Modifier.width(6.dp))
-                        val badgeColor = if (engineType == EngineType.MOTOR_INTERNO) GreenNeon else CyanInfo
+                        val badgeColor = if (engineType == EngineType.MOTOR_INTERNO) FlameOrange else CyanNoct
                         Text(
-                            if (engineType == EngineType.MOTOR_INTERNO) "APP PURO" else "REDE",
+                            if (engineType == EngineType.MOTOR_INTERNO) "FÊNIX PURO" else "REDE",
                             color = badgeColor,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
                                 .border(1.dp, badgeColor, RoundedCornerShape(4.dp))
@@ -316,12 +414,15 @@ fun LunaScreen() {
                         )
                     }
                     Text(
-                        if (engineType == EngineType.MOTOR_INTERNO) {
-                            if (hasSelectedBrainFile) selectedBrain.title else "Nenhum cérebro baixado"
+                        if (activeVoiceLabel.isNotEmpty()) {
+                            "Falando agora: $activeVoiceLabel"
+                        } else if (engineType == EngineType.MOTOR_INTERNO) {
+                            val st = if (hasSelectedBrainFile) selectedBrain.title else "Baixe o cérebro em 🤖"
+                            "Criado por Beto & Faixa • $st"
                         } else {
-                            "$ollamaModel • $ollamaUrl"
+                            "Criado por Beto & Faixa • $ollamaModel"
                         },
-                        color = TextDim,
+                        color = if (activeVoiceLabel.isNotEmpty()) EmberGold else TextEmberDim,
                         fontSize = 10.sp,
                         maxLines = 1
                     )
@@ -330,11 +431,11 @@ fun LunaScreen() {
                 if (loadedFlag) {
                     Text(
                         "Liberar RAM",
-                        color = MagentaNeon,
+                        color = FlameMagenta,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
-                            .border(1.dp, MagentaNeon, RoundedCornerShape(6.dp))
+                            .border(1.dp, FlameMagenta, RoundedCornerShape(6.dp))
                             .clickable {
                                 LunaEngine.unloadModel()
                                 loadedFlag = false
@@ -344,29 +445,69 @@ fun LunaScreen() {
                     Spacer(Modifier.width(4.dp))
                 }
 
-                TextButton(onClick = { showBrains = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                TextButton(onClick = { showBrains = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text("🤖", fontSize = 16.sp)
                 }
-                TextButton(onClick = { showMemory = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
-                    Text("🧠${pinnedMemories.size}", color = MagentaNeon, fontSize = 12.sp)
+                TextButton(onClick = { showMemory = true }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("🧠${pinnedMemories.size}", color = FlameMagenta, fontSize = 12.sp)
                 }
-                TextButton(onClick = { exportBackup() }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                TextButton(onClick = { exportBackup() }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text("💾", fontSize = 15.sp)
                 }
-                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Settings, contentDescription = "Configurar", tint = TextMain)
+                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = "Configurar", tint = TextWarm)
                 }
-                IconButton(onClick = { persistChat(emptyList()) }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Limpar", tint = TextDim)
+                IconButton(onClick = {
+                    stopSpeaking()
+                    persistChat(emptyList())
+                }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "Limpar", tint = TextEmberDim)
                 }
             }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(BgDark)
+                    .background(BgPhoenix)
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                VoicePersona.entries.forEach { p ->
+                    val active = voicePersona == p
+                    Box(
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (active) EmberGold else BorderPhoenix,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .background(
+                                if (active) EmberGold.copy(alpha = 0.16f) else CardPhoenix,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable {
+                                voicePersona = p
+                                prefs.edit().putString("voice_persona", p.name).apply()
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                    ) {
+                        Text(
+                            p.label,
+                            color = if (active) EmberGold else TextEmberDim,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(BgPhoenix)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 LunaMode.entries.forEachIndexed { idx, mode ->
@@ -375,22 +516,22 @@ fun LunaScreen() {
                         modifier = Modifier
                             .border(
                                 1.dp,
-                                if (selected) GreenNeon else BorderDark,
+                                if (selected) FlameOrange else BorderPhoenix,
                                 RoundedCornerShape(6.dp)
                             )
                             .background(
-                                if (selected) GreenNeon.copy(alpha = 0.14f) else CardDark,
+                                if (selected) FlameOrange.copy(alpha = 0.16f) else CardPhoenix,
                                 RoundedCornerShape(6.dp)
                             )
                             .clickable {
                                 selectedMode = mode
                                 prefs.edit().putInt("mode_idx", idx).apply()
                             }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Text(
                             mode.label,
-                            color = if (selected) GreenNeon else TextDim,
+                            color = if (selected) FlameOrange else TextEmberDim,
                             fontSize = 11.sp,
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
                         )
@@ -403,26 +544,26 @@ fun LunaScreen() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .border(1.dp, GreenNeon, RoundedCornerShape(8.dp))
-                        .background(CardDark, RoundedCornerShape(8.dp))
+                        .border(1.dp, FlameOrange, RoundedCornerShape(8.dp))
+                        .background(CardPhoenix, RoundedCornerShape(8.dp))
                         .padding(12.dp)
                 ) {
                     Text(
                         "Falta só baixar o cérebro offline (1ª vez)",
-                        color = GreenNeon,
+                        color = EmberGold,
                         fontWeight = FontWeight.Bold,
                         fontSize = 13.sp
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Depois de baixar, a LUNA funciona 100% sem internet e sem Termux em qualquer celular.",
-                        color = TextMain,
+                        "Depois de baixar, o Lababà Fênix funciona 100% sem internet e sem Termux em qualquer celular.",
+                        color = TextWarm,
                         fontSize = 12.sp
                     )
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { showBrains = true },
-                        colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                        colors = ButtonDefaults.buttonColors(containerColor = FlameOrange, contentColor = Color.Black)
                     ) {
                         Text("Escolher e Baixar Cérebro", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
@@ -443,18 +584,23 @@ fun LunaScreen() {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 40.dp),
+                                .padding(top = 36.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("LUNA 00_48 PRONTA", color = GreenNeon, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Text("🐦‍🔥", fontSize = 36.sp)
                             Spacer(Modifier.height(6.dp))
+                            Text("LABABÀ • MODO FÊNIX", color = EmberGold, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Spacer(Modifier.height(4.dp))
+                            Text("Criado por Beto & Faixa", color = FlameMagenta, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Spacer(Modifier.height(8.dp))
                             Text(
-                                if (engineType == EngineType.MOTOR_INTERNO) {
-                                    "Modo App Puro ativo.\nCérebro: ${selectedBrain.title}"
-                                } else {
-                                    "Modo Rede ativo.\nServidor: $ollamaUrl ($ollamaModel)"
-                                },
-                                color = TextDim,
+                                "Voz ativa: ${voicePersona.label}\n" +
+                                    if (engineType == EngineType.MOTOR_INTERNO) {
+                                        "App Puro Offline • ${selectedBrain.title}"
+                                    } else {
+                                        "Rede Wi-Fi • $ollamaUrl ($ollamaModel)"
+                                    },
+                                color = TextEmberDim,
                                 fontSize = 12.sp
                             )
                         }
@@ -472,11 +618,11 @@ fun LunaScreen() {
                                 .widthIn(max = 320.dp)
                                 .border(
                                     1.dp,
-                                    if (isUser) MagentaNeon else GreenNeon,
+                                    if (isUser) FlameMagenta else FlameOrange,
                                     RoundedCornerShape(8.dp)
                                 )
                                 .background(
-                                    if (isUser) CardDark else GreenNeon.copy(alpha = 0.06f),
+                                    if (isUser) CardPhoenix else FlameOrange.copy(alpha = 0.08f),
                                     RoundedCornerShape(8.dp)
                                 )
                                 .padding(10.dp)
@@ -487,8 +633,8 @@ fun LunaScreen() {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (isUser) "FAIXA" else "LUNA",
-                                    color = if (isUser) MagentaNeon else GreenNeon,
+                                    if (isUser) "FAIXA" else "🐦‍🔥 LUNA & NOCT",
+                                    color = if (isUser) FlameMagenta else EmberGold,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -514,11 +660,9 @@ fun LunaScreen() {
                                             fontSize = 13.sp,
                                             modifier = Modifier.clickable {
                                                 if (speakingId == msg.id) {
-                                                    tts.stop()
-                                                    speakingId = null
+                                                    stopSpeaking()
                                                 } else {
-                                                    speakingId = msg.id
-                                                    tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id.toString())
+                                                    startSpeaking(msg.id, msg.text)
                                                 }
                                             }
                                         )
@@ -526,7 +670,7 @@ fun LunaScreen() {
                                 }
                             }
                             Spacer(Modifier.height(4.dp))
-                            Text(msg.text, color = TextMain, fontSize = 14.sp, lineHeight = 20.sp)
+                            Text(msg.text, color = TextWarm, fontSize = 14.sp, lineHeight = 20.sp)
                         }
                     }
                 }
@@ -536,15 +680,15 @@ fun LunaScreen() {
                         Column(
                             modifier = Modifier
                                 .widthIn(max = 320.dp)
-                                .border(1.dp, GreenNeon, RoundedCornerShape(8.dp))
-                                .background(GreenNeon.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                                .border(1.dp, FlameOrange, RoundedCornerShape(8.dp))
+                                .background(FlameOrange.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
                                 .padding(10.dp)
                         ) {
-                            Text("LUNA", color = GreenNeon, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("🐦‍🔥 LABABÀ", color = EmberGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 streamingText.ifBlank { "Pensando no celular..." },
-                                color = if (streamingText.isBlank()) TextDim else TextMain,
+                                color = if (streamingText.isBlank()) TextEmberDim else TextWarm,
                                 fontSize = 14.sp,
                                 lineHeight = 20.sp
                             )
@@ -556,7 +700,7 @@ fun LunaScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(CardDark)
+                    .background(CardPhoenix)
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -569,20 +713,20 @@ fun LunaScreen() {
                         runCatching { voiceLauncher.launch(intent) }
                     }
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = "Falar", tint = GreenNeon)
+                    Icon(Icons.Default.Mic, contentDescription = "Falar", tint = EmberGold)
                 }
 
                 OutlinedTextField(
                     value = inputText,
                     onValueChange = { inputText = it },
-                    placeholder = { Text("Escreva para a LUNA...", color = TextDim, fontSize = 13.sp) },
+                    placeholder = { Text("Escreva para o Lababà...", color = TextEmberDim, fontSize = 13.sp) },
                     modifier = Modifier.weight(1f),
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = GreenNeon,
-                        unfocusedBorderColor = BorderDark,
-                        focusedTextColor = TextMain,
-                        unfocusedTextColor = TextMain
+                        focusedBorderColor = FlameOrange,
+                        unfocusedBorderColor = BorderPhoenix,
+                        focusedTextColor = TextWarm,
+                        unfocusedTextColor = TextWarm
                     )
                 )
 
@@ -595,7 +739,7 @@ fun LunaScreen() {
                             activeJob?.cancel()
                         },
                         modifier = Modifier
-                            .background(MagentaNeon, RoundedCornerShape(8.dp))
+                            .background(FlameMagenta, RoundedCornerShape(8.dp))
                             .size(46.dp)
                     ) {
                         Icon(Icons.Default.Stop, contentDescription = "Parar", tint = Color.White)
@@ -604,7 +748,7 @@ fun LunaScreen() {
                     IconButton(
                         onClick = { sendMessage() },
                         modifier = Modifier
-                            .background(GreenNeon, RoundedCornerShape(8.dp))
+                            .background(FlameOrange, RoundedCornerShape(8.dp))
                             .size(46.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = Color.Black)
@@ -617,8 +761,8 @@ fun LunaScreen() {
     if (showBrains) {
         AlertDialog(
             onDismissRequest = { if (downloadingBrainId == null) showBrains = false },
-            containerColor = CardDark,
-            title = { Text("🤖 Cérebros Offline", color = GreenNeon, fontSize = 16.sp) },
+            containerColor = CardPhoenix,
+            title = { Text("🤖 Cérebros Offline • Lababà", color = EmberGold, fontSize = 16.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -626,7 +770,7 @@ fun LunaScreen() {
                 ) {
                     Text(
                         "Escolha um cérebro para rodar direto dentro do APK (sem Termux):",
-                        color = TextDim,
+                        color = TextEmberDim,
                         fontSize = 12.sp
                     )
                     AVAILABLE_BRAINS.forEach { brain ->
@@ -642,21 +786,21 @@ fun LunaScreen() {
                                 .fillMaxWidth()
                                 .border(
                                     1.dp,
-                                    if (isSelected) GreenNeon else BorderDark,
+                                    if (isSelected) FlameOrange else BorderPhoenix,
                                     RoundedCornerShape(8.dp)
                                 )
-                                .background(BgDark, RoundedCornerShape(8.dp))
+                                .background(BgPhoenix, RoundedCornerShape(8.dp))
                                 .padding(10.dp)
                         ) {
-                            Text(brain.title, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                            Text(brain.subtitle, color = TextDim, fontSize = 11.sp)
+                            Text(brain.title, color = TextWarm, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(brain.subtitle, color = TextEmberDim, fontSize = 11.sp)
                             Spacer(Modifier.height(6.dp))
 
                             if (isDownloadingThis) {
                                 LinearProgressIndicator(
                                     progress = { downloadProgress },
                                     modifier = Modifier.fillMaxWidth(),
-                                    color = GreenNeon
+                                    color = FlameOrange
                                 )
                                 Spacer(Modifier.height(4.dp))
                                 Row(
@@ -664,9 +808,9 @@ fun LunaScreen() {
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(downloadStatusText, color = GreenNeon, fontSize = 11.sp)
+                                    Text(downloadStatusText, color = EmberGold, fontSize = 11.sp)
                                     TextButton(onClick = { downloadCancelRequested = true }) {
-                                        Text("Cancelar", color = MagentaNeon, fontSize = 11.sp)
+                                        Text("Cancelar", color = FlameMagenta, fontSize = 11.sp)
                                     }
                                 }
                             } else if (downloaded) {
@@ -685,8 +829,8 @@ fun LunaScreen() {
                                             showBrains = false
                                         },
                                         colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (isSelected) GreenNeon else BorderDark,
-                                            contentColor = if (isSelected) Color.Black else TextMain
+                                            containerColor = if (isSelected) FlameOrange else BorderPhoenix,
+                                            contentColor = if (isSelected) Color.Black else TextWarm
                                         )
                                     ) {
                                         Text(if (isSelected) "Ativo ✓" else "Usar este", fontSize = 11.sp)
@@ -696,10 +840,10 @@ fun LunaScreen() {
                                         loadedFlag = LunaEngine.loadedModelPath != null
                                         brainTick++
                                     }) {
-                                        Text("Excluir", color = MagentaNeon, fontSize = 11.sp)
+                                        Text("Excluir", color = FlameMagenta, fontSize = 11.sp)
                                     }
                                     if (isLoadedThis) {
-                                        Text("Na RAM", color = CyanInfo, fontSize = 10.sp)
+                                        Text("Na RAM", color = CyanNoct, fontSize = 10.sp)
                                     }
                                 }
                             } else {
@@ -743,7 +887,7 @@ fun LunaScreen() {
                                             }
                                         }
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                                    colors = ButtonDefaults.buttonColors(containerColor = FlameOrange, contentColor = Color.Black)
                                 ) {
                                     Text("Baixar Agora", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -752,7 +896,7 @@ fun LunaScreen() {
                     }
 
                     if (downloadStatusText.startsWith("Erro:") && downloadingBrainId == null) {
-                        Text(downloadStatusText, color = MagentaNeon, fontSize = 11.sp)
+                        Text(downloadStatusText, color = FlameMagenta, fontSize = 11.sp)
                     }
                 }
             },
@@ -761,7 +905,7 @@ fun LunaScreen() {
                     enabled = downloadingBrainId == null,
                     onClick = { showBrains = false }
                 ) {
-                    Text("Fechar", color = GreenNeon)
+                    Text("Fechar", color = EmberGold)
                 }
             }
         )
@@ -775,34 +919,35 @@ fun LunaScreen() {
 
         AlertDialog(
             onDismissRequest = { showSettings = false },
-            containerColor = CardDark,
-            title = { Text("⚙ Motor & Rede", color = GreenNeon, fontSize = 16.sp) },
+            containerColor = CardPhoenix,
+            title = { Text("⚙ Lababà Fênix • Motor", color = EmberGold, fontSize = 16.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("Onde a LUNA pensa:", color = TextDim, fontSize = 12.sp)
+                    Text("Criado por Beto & Faixa", color = FlameMagenta, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Onde o Lababà pensa:", color = TextEmberDim, fontSize = 12.sp)
                     EngineType.entries.forEach { option ->
                         val active = tmpEngine == option
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, if (active) GreenNeon else BorderDark, RoundedCornerShape(6.dp))
+                                .border(1.dp, if (active) FlameOrange else BorderPhoenix, RoundedCornerShape(6.dp))
                                 .clickable { tmpEngine = option }
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
                                 if (active) "● ${option.label}" else "○ ${option.label}",
-                                color = if (active) GreenNeon else TextMain,
+                                color = if (active) EmberGold else TextWarm,
                                 fontSize = 13.sp
                             )
                         }
                     }
 
                     if (tmpEngine == EngineType.MOTOR_INTERNO) {
-                        Text("Núcleos de CPU (Threads): $tmpThreads", color = TextDim, fontSize = 12.sp)
+                        Text("Núcleos de CPU (Threads): $tmpThreads", color = TextEmberDim, fontSize = 12.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(2, 4, 6).forEach { n ->
                                 FilterChip(
@@ -817,7 +962,7 @@ fun LunaScreen() {
                                 LunaEngine.unloadModel()
                                 loadedFlag = false
                             }) {
-                                Text("Descarregar modelo da RAM agora", color = MagentaNeon, fontSize = 12.sp)
+                                Text("Descarregar modelo da RAM agora", color = FlameMagenta, fontSize = 12.sp)
                             }
                         }
                     } else {
@@ -851,11 +996,11 @@ fun LunaScreen() {
                             .apply()
                         showSettings = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                    colors = ButtonDefaults.buttonColors(containerColor = FlameOrange, contentColor = Color.Black)
                 ) { Text("Salvar") }
             },
             dismissButton = {
-                TextButton(onClick = { showSettings = false }) { Text("Cancelar", color = TextDim) }
+                TextButton(onClick = { showSettings = false }) { Text("Cancelar", color = TextEmberDim) }
             }
         )
     }
@@ -864,8 +1009,8 @@ fun LunaScreen() {
         var newFact by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showMemory = false },
-            containerColor = CardDark,
-            title = { Text("🧠 Memória Fixa (${pinnedMemories.size})", color = MagentaNeon, fontSize = 16.sp) },
+            containerColor = CardPhoenix,
+            title = { Text("🧠 Memória Fixa (${pinnedMemories.size})", color = FlameMagenta, fontSize = 16.sp) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -880,25 +1025,28 @@ fun LunaScreen() {
                             singleLine = true
                         )
                         Spacer(Modifier.width(6.dp))
-                        Button(onClick = {
-                            if (newFact.isNotBlank()) {
-                                persistPinned(pinnedMemories + newFact.trim())
-                                newFact = ""
-                            }
-                        }) { Text("+") }
+                        Button(
+                            onClick = {
+                                if (newFact.isNotBlank()) {
+                                    persistPinned(pinnedMemories + newFact.trim())
+                                    newFact = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = FlameOrange, contentColor = Color.Black)
+                        ) { Text("+") }
                     }
                     pinnedMemories.forEachIndexed { idx, fact ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .border(1.dp, BorderDark, RoundedCornerShape(6.dp))
+                                .border(1.dp, BorderPhoenix, RoundedCornerShape(6.dp))
                                 .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(fact, color = TextMain, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text(fact, color = TextWarm, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             Text(
                                 "✕",
-                                color = MagentaNeon,
+                                color = FlameMagenta,
                                 modifier = Modifier
                                     .clickable {
                                         persistPinned(pinnedMemories.filterIndexed { i, _ -> i != idx })
@@ -910,7 +1058,7 @@ fun LunaScreen() {
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showMemory = false }) { Text("Fechar", color = GreenNeon) }
+                TextButton(onClick = { showMemory = false }) { Text("Fechar", color = EmberGold) }
             }
         )
     }

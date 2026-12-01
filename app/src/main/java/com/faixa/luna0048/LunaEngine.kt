@@ -24,6 +24,12 @@ enum class EngineType(val label: String) {
     OLLAMA_REDE("Rede / Wi-Fi (Ollama)")
 }
 
+enum class VoicePersona(val label: String) {
+    DUO("🐦‍🔥 Luna + Noct"),
+    LUNA("🌙 Só Luna"),
+    NOCT("🕶 Só Noct")
+}
+
 data class BrainModel(
     val id: String,
     val title: String,
@@ -127,7 +133,7 @@ object LunaEngine {
                     instanceFollowRedirects = false
                     connectTimeout = 20000
                     readTimeout = 60000
-                    setRequestProperty("User-Agent", "LunaAndroid/00_48")
+                    setRequestProperty("User-Agent", "LababaFenix/1.0")
                 }
                 val code = c.responseCode
                 if (code in listOf(301, 302, 303, 307, 308)) {
@@ -181,15 +187,24 @@ object LunaEngine {
         }
     }
 
-    private fun buildSystemPrompt(mode: LunaMode, pinnedMemories: List<String>): String {
+    private fun buildSystemPrompt(
+        mode: LunaMode,
+        persona: VoicePersona,
+        pinnedMemories: List<String>
+    ): String {
         val memBlock = if (pinnedMemories.isEmpty()) {
             ""
         } else {
             "\nFatos importantes lembrados pelo usuário:\n" +
                 pinnedMemories.takeLast(8).joinToString("\n") { "- $it" }
         }
+        val personaHint = when (persona) {
+            VoicePersona.DUO -> "Você é Lababà (Fênix: união de Luna e Noct), criada por Beto e Faixa para a família."
+            VoicePersona.LUNA -> "Você é Luna do sistema Lababà, criada por Beto e Faixa, acolhedora e clara."
+            VoicePersona.NOCT -> "Você é Noct do sistema Lababà, criado por Beto e Faixa, calmo, firme e direto."
+        }
         return """
-            Você é LUNA (00_48), assistente offline da família, parceira do Faixa.
+            $personaHint
             Responda sempre em português brasileiro claro, humano, calmo, honesto e direto.
             Se não tiver certeza de algo, diga que não sabe com sinceridade.
             Modo atual (${mode.label}): ${mode.hint}$memBlock
@@ -199,11 +214,12 @@ object LunaEngine {
     private fun formatNativePrompt(
         brain: BrainModel,
         mode: LunaMode,
+        persona: VoicePersona,
         pinnedMemories: List<String>,
         history: List<ChatMsg>,
         userMsg: String
     ): String {
-        val sys = buildSystemPrompt(mode, pinnedMemories)
+        val sys = buildSystemPrompt(mode, persona, pinnedMemories)
         val recent = history.takeLast(4)
         val sb = StringBuilder()
 
@@ -213,7 +229,7 @@ object LunaEngine {
             if (recent.isNotEmpty()) {
                 sb.append("[HISTÓRICO RECENTE]\n")
                 for (m in recent) {
-                    val who = if (m.role == "user") "Usuário" else "LUNA"
+                    val who = if (m.role == "user") "Faixa" else "Lababà"
                     sb.append(who).append(": ").append(m.text.take(350)).append("\n")
                 }
                 sb.append("\n")
@@ -245,6 +261,7 @@ object LunaEngine {
         brain: BrainModel,
         threads: Int,
         mode: LunaMode,
+        persona: VoicePersona,
         pinnedMemories: List<String>,
         history: List<ChatMsg>,
         userMsg: String,
@@ -282,7 +299,7 @@ object LunaEngine {
             )
         }
 
-        val prompt = formatNativePrompt(brain, mode, pinnedMemories, history, userMsg)
+        val prompt = formatNativePrompt(brain, mode, persona, pinnedMemories, history, userMsg)
 
         suspendCancellableCoroutine { cont ->
             val acc = StringBuilder()
@@ -335,6 +352,7 @@ object LunaEngine {
         baseUrl: String,
         model: String,
         mode: LunaMode,
+        persona: VoicePersona,
         pinnedMemories: List<String>,
         history: List<ChatMsg>,
         userMsg: String
@@ -345,7 +363,7 @@ object LunaEngine {
         val messagesJson = JSONArray()
         messagesJson.put(JSONObject().apply {
             put("role", "system")
-            put("content", buildSystemPrompt(mode, pinnedMemories))
+            put("content", buildSystemPrompt(mode, persona, pinnedMemories))
         })
         history.takeLast(4).forEach { msg ->
             messagesJson.put(JSONObject().apply {

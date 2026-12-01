@@ -6,14 +6,14 @@ plugins {
 
 android {
     namespace = "com.faixa.luna0048"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.faixa.luna0048"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "00_48.3-puro"
+        versionCode = 4
+        versionName = "Lababa-Fenix-1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
