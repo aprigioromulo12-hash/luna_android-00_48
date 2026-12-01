@@ -1,15 +1,10 @@
 package com.faixa.luna0048
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -19,313 +14,417 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
+
+private val BgDark = Color(0xFF070A0E)
+private val CardDark = Color(0xFF0D131A)
+private val BorderDark = Color(0xFF1A2C22)
+private val GreenNeon = Color(0xFF00FF66)
+private val MagentaNeon = Color(0xFFFF007F)
+private val CyanInfo = Color(0xFF38BDF8)
+private val TextMain = Color(0xFFE0F8E9)
+private val TextDim = Color(0xFF7DA58D)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            LunaApp()
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    background = BgDark,
+                    surface = CardDark,
+                    primary = GreenNeon,
+                    onPrimary = Color.Black,
+                    onBackground = TextMain,
+                    onSurface = TextMain
+                )
+            ) {
+                LunaScreen()
+            }
         }
+    }
+
+    override fun onDestroy() {
+        LunaEngine.unloadModel()
+        super.onDestroy()
     }
 }
 
-private val BgDark = Color(0xFF0A0912)
-private val CardDark = Color(0xFF141221)
-private val LunaPink = Color(0xFFF472B6)
-private val LunaGreen = Color(0xFF34D399)
-private val BorderSoft = Color(0xFF2D2644)
-private val TextLight = Color(0xFFF3F0FA)
-private val TextDim = Color(0xFFA69EC2)
-
 @Composable
-fun LunaApp() {
+fun LunaScreen() {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("luna_prefs", Context.MODE_PRIVATE) }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
-    var config by remember { mutableStateOf(LunaStorage.loadConfig(context)) }
-    var facts by remember { mutableStateOf(LunaStorage.loadFacts(context)) }
-    var messages by remember {
+    var engineType by remember {
+        val saved = prefs.getString("engine_type", EngineType.MOTOR_INTERNO.name)
         mutableStateOf(
-            LunaStorage.loadChat(context).ifEmpty {
-                listOf(
-                    ChatEntry(
-                        id = "boot-luna",
-                        isUser = false,
-                        text = "Oi, meu bem! Eu sou a Luna 00_48 rodando direto com você no Android 15.\nEscolha um modo ali em cima (Conversa, Bússola, Olho Crítico, Projetos ou Termux) e me conta o que tá precisando agora.\nAção: Toque no status lá no topo para conferir se o qwen2.5:0.5b já tá online no Termux.",
-                        time = LunaStorage.nowTime(),
-                        modeLabel = "COMPANHIA"
-                    )
-                )
-            }
+            EngineType.entries.firstOrNull { it.name == saved } ?: EngineType.MOTOR_INTERNO
         )
     }
+    var selectedBrainId by remember {
+        mutableStateOf(prefs.getString("selected_brain_id", AVAILABLE_BRAINS.first().id) ?: AVAILABLE_BRAINS.first().id)
+    }
+    var cpuThreads by remember { mutableIntStateOf(prefs.getInt("cpu_threads", 4)) }
 
-    var input by remember { mutableStateOf("") }
-    var selectedMode by remember { mutableStateOf(LunaMode.CONVERSA) }
+    var ollamaUrl by remember {
+        mutableStateOf(prefs.getString("ollama_url", "http://127.0.0.1:11434") ?: "http://127.0.0.1:11434")
+    }
+    var ollamaModel by remember {
+        mutableStateOf(prefs.getString("ollama_model", "gemma3:1b") ?: "gemma3:1b")
+    }
+    var selectedMode by remember {
+        mutableStateOf(LunaMode.entries[prefs.getInt("mode_idx", 0).coerceIn(0, LunaMode.entries.lastIndex)])
+    }
+
+    var messages by remember { mutableStateOf(loadMessages(prefs.getString("chat_json", null))) }
+    var pinnedMemories by remember { mutableStateOf(loadStrings(prefs.getString("pinned_json", null))) }
+
+    var inputText by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
-    var ollamaOnline by remember { mutableStateOf(false) }
-    var availableModels by remember { mutableStateOf<List<String>>(emptyList()) }
-    var showFactsDialog by remember { mutableStateOf(false) }
-    var showConfigDialog by remember { mutableStateOf(false) }
-    var showClearConfirm by remember { mutableStateOf(false) }
+    var streamingText by remember { mutableStateOf("") }
+    var activeJob by remember { mutableStateOf<Job?>(null) }
 
-    var ttsReady by remember { mutableStateOf(false) }
-    var ttsInstance by remember { mutableStateOf<TextToSpeech?>(null) }
+    var loadedFlag by remember { mutableStateOf(LunaEngine.loadedModelPath != null) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showMemory by remember { mutableStateOf(false) }
+    var showBrains by remember { mutableStateOf(false) }
+    var speakingId by remember { mutableStateOf<Long?>(null) }
 
-    DisposableEffect(Unit) {
+    var downloadingBrainId by remember { mutableStateOf<String?>(null) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadStatusText by remember { mutableStateOf("") }
+    var downloadCancelRequested by remember { mutableStateOf(false) }
+    var brainTick by remember { mutableIntStateOf(0) }
+
+    val selectedBrain = remember(selectedBrainId) {
+        AVAILABLE_BRAINS.firstOrNull { it.id == selectedBrainId } ?: AVAILABLE_BRAINS.first()
+    }
+    val hasSelectedBrainFile = remember(selectedBrain, brainTick) {
+        LunaEngine.isBrainDownloaded(context, selectedBrain)
+    }
+
+    val tts = remember {
         var engine: TextToSpeech? = null
         engine = TextToSpeech(context) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 engine?.language = Locale("pt", "BR")
-                engine?.setPitch(1.12f)
-                engine?.setSpeechRate(0.96f)
-                ttsReady = true
+                engine?.setSpeechRate(1.12f)
             }
         }
-        ttsInstance = engine
+        engine
+    }
+
+    DisposableEffect(Unit) {
         onDispose {
-            engine?.stop()
-            engine?.shutdown()
+            tts.stop()
+            tts.shutdown()
         }
     }
 
-    fun speakText(raw: String) {
-        if (!ttsReady) return
-        val clean = raw
-            .replace(Regex("[*`#]"), "")
-            .replace("\n", ". ")
-            .take(900)
-        ttsInstance?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, "luna_${System.currentTimeMillis()}")
-    }
-
-    fun refreshOllamaStatus() {
-        scope.launch {
-            val (ok, models) = withContext(Dispatchers.IO) {
-                OllamaClient.checkStatus(config.ollamaUrl)
-            }
-            ollamaOnline = ok
-            availableModels = models
+    val voiceLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { res ->
+        val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+        if (!spoken.isNullOrBlank()) {
+            inputText = if (inputText.isBlank()) spoken else "$inputText $spoken"
         }
     }
 
-    LaunchedEffect(config.ollamaUrl) {
-        refreshOllamaStatus()
+    fun persistChat(newList: List<ChatMsg>) {
+        messages = newList
+        val arr = JSONArray()
+        newList.takeLast(80).forEach {
+            arr.put(JSONObject().apply {
+                put("id", it.id)
+                put("role", it.role)
+                put("text", it.text)
+                put("pinned", it.pinned)
+            })
+        }
+        prefs.edit().putString("chat_json", arr.toString()).apply()
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
-            listState.animateScrollToItem(messages.size - 1)
-        }
+    fun persistPinned(newPinned: List<String>) {
+        pinnedMemories = newPinned
+        val arr = JSONArray()
+        newPinned.forEach { arr.put(it) }
+        prefs.edit().putString("pinned_json", arr.toString()).apply()
     }
 
-    val micLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val spoken = result.data
-                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-                ?.trim()
-            if (!spoken.isNullOrBlank()) {
-                input = if (input.isBlank()) spoken else "$input $spoken"
-            }
+    fun exportBackup() {
+        val backup = JSONObject().apply {
+            put("app", "Luna 00_48 Android App Puro")
+            put("pinned", JSONArray(pinnedMemories))
+            put("messages", JSONArray().apply {
+                messages.forEach {
+                    put(JSONObject().apply {
+                        put("role", it.role)
+                        put("text", it.text)
+                    })
+                }
+            })
+        }.toString(2)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "Backup Luna 00_48")
+            putExtra(Intent.EXTRA_TEXT, backup)
         }
+        context.startActivity(Intent.createChooser(intent, "Salvar backup da LUNA"))
     }
 
-    fun startVoiceInput() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com a Luna...")
-        }
-        try {
-            micLauncher.launch(intent)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "Ditado de voz não disponível neste aparelho.", Toast.LENGTH_SHORT).show()
-        }
-    }
+    fun sendMessage() {
+        val text = inputText.trim()
+        if (text.isEmpty() || isThinking) return
 
-    fun sendMessage(customText: String? = null) {
-        val text = (customText ?: input).trim()
-        if (text.isBlank() || isThinking) return
+        if (engineType == EngineType.MOTOR_INTERNO && !LunaEngine.isBrainDownloaded(context, selectedBrain)) {
+            showBrains = true
+            return
+        }
 
-        val userEntry = ChatEntry(
-            id = "u-${System.currentTimeMillis()}",
-            isUser = true,
-            text = text,
-            time = LunaStorage.nowTime(),
-            modeLabel = selectedMode.label
-        )
-        val afterUser = messages + userEntry
-        messages = afterUser
-        LunaStorage.saveChat(context, afterUser)
-        if (customText == null) input = ""
+        inputText = ""
+        val userMsg = ChatMsg(role = "user", text = text)
+        val afterUser = messages + userMsg
+        persistChat(afterUser)
         isThinking = true
+        streamingText = ""
 
-        scope.launch {
-            val (answer, isFallback) = withContext(Dispatchers.IO) {
-                OllamaClient.askLuna(
-                    config = config,
-                    mode = selectedMode,
-                    facts = facts,
-                    recentHistory = afterUser.dropLast(1),
-                    userMessage = text
+        activeJob = scope.launch {
+            runCatching { listState.animateScrollToItem(afterUser.lastIndex) }
+            try {
+                val reply = if (engineType == EngineType.MOTOR_INTERNO) {
+                    LunaEngine.streamInternalReply(
+                        context = context,
+                        brain = selectedBrain,
+                        threads = cpuThreads,
+                        mode = selectedMode,
+                        pinnedMemories = pinnedMemories,
+                        history = afterUser.dropLast(1),
+                        userMsg = text,
+                        onDeltaText = { partial ->
+                            streamingText = partial
+                        }
+                    )
+                } else {
+                    LunaEngine.askOllamaNetwork(
+                        baseUrl = ollamaUrl,
+                        model = ollamaModel,
+                        mode = selectedMode,
+                        pinnedMemories = pinnedMemories,
+                        history = afterUser.dropLast(1),
+                        userMsg = text
+                    )
+                }
+                loadedFlag = LunaEngine.loadedModelPath != null
+                val botMsg = ChatMsg(role = "luna", text = reply)
+                val finalMsgs = afterUser + botMsg
+                persistChat(finalMsgs)
+                runCatching { listState.animateScrollToItem(finalMsgs.lastIndex) }
+            } catch (_: CancellationException) {
+                val partial = streamingText.trim()
+                if (partial.isNotEmpty()) {
+                    persistChat(afterUser + ChatMsg(role = "luna", text = partial))
+                }
+            } catch (e: Exception) {
+                val errMsg = ChatMsg(
+                    role = "luna",
+                    text = if (engineType == EngineType.MOTOR_INTERNO) {
+                        "Não consegui rodar no motor interno: ${e.message}"
+                    } else {
+                        "Não alcancei o Ollama ($ollamaUrl).\nDetalhe: ${e.message}"
+                    }
                 )
-            }
-            ollamaOnline = !isFallback
-            val botEntry = ChatEntry(
-                id = "l-${System.currentTimeMillis()}",
-                isUser = false,
-                text = answer,
-                time = LunaStorage.nowTime(),
-                modeLabel = selectedMode.badge,
-                offlineFallback = isFallback
-            )
-            val afterBot = afterUser + botEntry
-            messages = afterBot
-            LunaStorage.saveChat(context, afterBot)
-            isThinking = false
-            if (config.voiceEnabled) {
-                speakText(answer)
+                persistChat(afterUser + errMsg)
+            } finally {
+                streamingText = ""
+                isThinking = false
+                activeJob = null
+                loadedFlag = LunaEngine.loadedModelPath != null
             }
         }
     }
 
-    Surface(
+    Scaffold(
+        containerColor = BgDark,
         modifier = Modifier
             .fillMaxSize()
-            .background(BgDark)
-            .systemBarsPadding()
-            .imePadding(),
-        color = BgDark
-    ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Column(
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardDark)
-                    .border(1.dp, BorderSoft)
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "🌙 LUNA 00_48",
-                            color = LunaPink,
+                            "LUNA 00_48",
+                            color = GreenNeon,
                             fontWeight = FontWeight.Bold,
-                            fontSize = 15.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Text(
-                            text = "${config.modelName} • ${if (ollamaOnline) "TERMUX ONLINE" else "TOQUE P/ CONECTAR"}",
-                            color = if (ollamaOnline) LunaGreen else Color(0xFFFBBF24),
-                            fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,
-                            modifier = Modifier.clickable { refreshOllamaStatus() }
+                            fontSize = 15.sp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        val badgeColor = if (engineType == EngineType.MOTOR_INTERNO) GreenNeon else CyanInfo
+                        Text(
+                            if (engineType == EngineType.MOTOR_INTERNO) "APP PURO" else "REDE",
+                            color = badgeColor,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .border(1.dp, badgeColor, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 5.dp, vertical = 1.dp)
                         )
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        HudChip("🧠 ${facts.size}") { showFactsDialog = true }
-                        HudChip(if (config.voiceEnabled) "🔊" else "🔇") {
-                            val updated = config.copy(voiceEnabled = !config.voiceEnabled)
-                            config = updated
-                            LunaStorage.saveConfig(context, updated)
-                            if (!updated.voiceEnabled) ttsInstance?.stop()
-                        }
-                        HudChip("⚙") { showConfigDialog = true }
-                        HudChip("🗑") { showClearConfirm = true }
-                    }
+                    Text(
+                        if (engineType == EngineType.MOTOR_INTERNO) {
+                            if (hasSelectedBrainFile) selectedBrain.title else "Nenhum cérebro baixado"
+                        } else {
+                            "$ollamaModel • $ollamaUrl"
+                        },
+                        color = TextDim,
+                        fontSize = 10.sp,
+                        maxLines = 1
+                    )
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                if (loadedFlag) {
+                    Text(
+                        "Liberar RAM",
+                        color = MagentaNeon,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .border(1.dp, MagentaNeon, RoundedCornerShape(6.dp))
+                            .clickable {
+                                LunaEngine.unloadModel()
+                                loadedFlag = false
+                            }
+                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
 
-                Row(
+                TextButton(onClick = { showBrains = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                    Text("🤖", fontSize = 16.sp)
+                }
+                TextButton(onClick = { showMemory = true }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                    Text("🧠${pinnedMemories.size}", color = MagentaNeon, fontSize = 12.sp)
+                }
+                TextButton(onClick = { exportBackup() }, contentPadding = PaddingValues(horizontal = 5.dp)) {
+                    Text("💾", fontSize = 15.sp)
+                }
+                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Settings, contentDescription = "Configurar", tint = TextMain)
+                }
+                IconButton(onClick = { persistChat(emptyList()) }, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "Limpar", tint = TextDim)
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(BgDark)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LunaMode.entries.forEachIndexed { idx, mode ->
+                    val selected = mode == selectedMode
+                    Box(
+                        modifier = Modifier
+                            .border(
+                                1.dp,
+                                if (selected) GreenNeon else BorderDark,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .background(
+                                if (selected) GreenNeon.copy(alpha = 0.14f) else CardDark,
+                                RoundedCornerShape(6.dp)
+                            )
+                            .clickable {
+                                selectedMode = mode
+                                prefs.edit().putInt("mode_idx", idx).apply()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            mode.label,
+                            color = if (selected) GreenNeon else TextDim,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+
+            if (engineType == EngineType.MOTOR_INTERNO && !hasSelectedBrainFile) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .border(1.dp, GreenNeon, RoundedCornerShape(8.dp))
+                        .background(CardDark, RoundedCornerShape(8.dp))
+                        .padding(12.dp)
                 ) {
-                    LunaMode.entries.forEach { mode ->
-                        val active = mode == selectedMode
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (active) LunaPink.copy(alpha = 0.22f) else BgDark)
-                                .border(
-                                    1.dp,
-                                    if (active) LunaPink else BorderSoft,
-                                    RoundedCornerShape(6.dp)
-                                )
-                                .clickable { selectedMode = mode }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text(
-                                text = mode.label,
-                                color = if (active) Color.White else TextDim,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
-                                fontFamily = FontFamily.Monospace
-                            )
-                        }
+                    Text(
+                        "Falta só baixar o cérebro offline (1ª vez)",
+                        color = GreenNeon,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Depois de baixar, a LUNA funciona 100% sem internet e sem Termux em qualquer celular.",
+                        color = TextMain,
+                        fontSize = 12.sp
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = { showBrains = true },
+                        colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                    ) {
+                        Text("Escolher e Baixar Cérebro", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
             }
@@ -335,39 +434,119 @@ fun LunaApp() {
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 10.dp)
             ) {
-                items(messages, key = { it.id }) { msg ->
-                    ChatBubble(
-                        entry = msg,
-                        onSpeak = { speakText(msg.text) },
-                        onStopSpeak = { ttsInstance?.stop() },
-                        onSaveFact = {
-                            val factText = msg.text.take(180).replace("\n", " ")
-                            val next = (facts + factText).distinct().takeLast(50)
-                            facts = next
-                            LunaStorage.saveFacts(context, next)
-                            Toast.makeText(context, "Guardado na memória fixa!", Toast.LENGTH_SHORT).show()
+                if (messages.isEmpty() && !isThinking) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 40.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("LUNA 00_48 PRONTA", color = GreenNeon, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                if (engineType == EngineType.MOTOR_INTERNO) {
+                                    "Modo App Puro ativo.\nCérebro: ${selectedBrain.title}"
+                                } else {
+                                    "Modo Rede ativo.\nServidor: $ollamaUrl ($ollamaModel)"
+                                },
+                                color = TextDim,
+                                fontSize = 12.sp
+                            )
                         }
-                    )
+                    }
+                }
+
+                items(messages, key = { it.id }) { msg ->
+                    val isUser = msg.role == "user"
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .widthIn(max = 320.dp)
+                                .border(
+                                    1.dp,
+                                    if (isUser) MagentaNeon else GreenNeon,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .background(
+                                    if (isUser) CardDark else GreenNeon.copy(alpha = 0.06f),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    if (isUser) "FAIXA" else "LUNA",
+                                    color = if (isUser) MagentaNeon else GreenNeon,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Text(
+                                        if (msg.pinned) "📌" else "📍",
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.clickable {
+                                            val updated = messages.map {
+                                                if (it.id == msg.id) it.copy(pinned = !it.pinned) else it
+                                            }
+                                            persistChat(updated)
+                                            if (!msg.pinned && !pinnedMemories.contains(msg.text)) {
+                                                persistPinned(pinnedMemories + msg.text)
+                                            } else if (msg.pinned) {
+                                                persistPinned(pinnedMemories.filterNot { it == msg.text })
+                                            }
+                                        }
+                                    )
+                                    if (!isUser) {
+                                        Text(
+                                            if (speakingId == msg.id) "⏹" else "🔊",
+                                            fontSize = 13.sp,
+                                            modifier = Modifier.clickable {
+                                                if (speakingId == msg.id) {
+                                                    tts.stop()
+                                                    speakingId = null
+                                                } else {
+                                                    speakingId = msg.id
+                                                    tts.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, msg.id.toString())
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(msg.text, color = TextMain, fontSize = 14.sp, lineHeight = 20.sp)
+                        }
+                    }
                 }
 
                 if (isThinking) {
                     item {
-                        Box(
+                        Column(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(CardDark)
-                                .border(1.dp, LunaPink.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
-                                .padding(12.dp)
+                                .widthIn(max = 320.dp)
+                                .border(1.dp, GreenNeon, RoundedCornerShape(8.dp))
+                                .background(GreenNeon.copy(alpha = 0.06f), RoundedCornerShape(8.dp))
+                                .padding(10.dp)
                         ) {
+                            Text("LUNA", color = GreenNeon, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "🌙 Luna (${config.modelName}) tá pensando com calma...",
-                                color = LunaPink,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
+                                streamingText.ifBlank { "Pensando no celular..." },
+                                color = if (streamingText.isBlank()) TextDim else TextMain,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp
                             )
                         }
                     }
@@ -378,362 +557,385 @@ fun LunaApp() {
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(CardDark)
-                    .border(1.dp, BorderSoft)
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HudChip("🎙") { startVoiceInput() }
-                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = {
+                        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
+                        }
+                        runCatching { voiceLauncher.launch(intent) }
+                    }
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = "Falar", tint = GreenNeon)
+                }
+
                 OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it },
+                    value = inputText,
+                    onValueChange = { inputText = it },
+                    placeholder = { Text("Escreva para a LUNA...", color = TextDim, fontSize = 13.sp) },
                     modifier = Modifier.weight(1f),
-                    placeholder = {
-                        Text(
-                            "Fale com a Luna (${selectedMode.label})...",
-                            color = TextDim,
-                            fontSize = 12.sp
-                        )
-                    },
-                    maxLines = 3,
-                    singleLine = false,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(onSend = { sendMessage() }),
+                    maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = LunaPink,
-                        unfocusedBorderColor = BorderSoft,
-                        focusedTextColor = TextLight,
-                        unfocusedTextColor = TextLight,
-                        cursorColor = LunaPink
+                        focusedBorderColor = GreenNeon,
+                        unfocusedBorderColor = BorderDark,
+                        focusedTextColor = TextMain,
+                        unfocusedTextColor = TextMain
                     )
                 )
-                Spacer(modifier = Modifier.width(6.dp))
-                Button(
-                    onClick = { sendMessage() },
-                    enabled = !isThinking && input.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = LunaPink)
-                ) {
-                    Text("IR", color = Color.Black, fontWeight = FontWeight.Bold)
+
+                Spacer(Modifier.width(6.dp))
+
+                if (isThinking) {
+                    IconButton(
+                        onClick = {
+                            LunaEngine.cancelGeneration()
+                            activeJob?.cancel()
+                        },
+                        modifier = Modifier
+                            .background(MagentaNeon, RoundedCornerShape(8.dp))
+                            .size(46.dp)
+                    ) {
+                        Icon(Icons.Default.Stop, contentDescription = "Parar", tint = Color.White)
+                    }
+                } else {
+                    IconButton(
+                        onClick = { sendMessage() },
+                        modifier = Modifier
+                            .background(GreenNeon, RoundedCornerShape(8.dp))
+                            .size(46.dp)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar", tint = Color.Black)
+                    }
                 }
             }
         }
     }
 
-    if (showFactsDialog) {
-        FactsDialog(
-            facts = facts,
-            onAddFact = { newFact ->
-                val next = (facts + newFact.trim()).distinct().takeLast(50)
-                facts = next
-                LunaStorage.saveFacts(context, next)
-            },
-            onDeleteFact = { idx ->
-                val next = facts.filterIndexed { i, _ -> i != idx }
-                facts = next
-                LunaStorage.saveFacts(context, next)
-            },
-            onExport = {
-                val backup = LunaStorage.exportBackupJson(context)
-                val share = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Backup Luna 00_48")
-                    putExtra(Intent.EXTRA_TEXT, backup)
-                }
-                context.startActivity(Intent.createChooser(share, "Exportar memória da Luna"))
-            },
-            onDismiss = { showFactsDialog = false }
-        )
-    }
-
-    if (showConfigDialog) {
-        ConfigDialog(
-            config = config,
-            ollamaOnline = ollamaOnline,
-            availableModels = availableModels,
-            onSave = { updated ->
-                config = updated
-                LunaStorage.saveConfig(context, updated)
-                refreshOllamaStatus()
-                showConfigDialog = false
-            },
-            onDismiss = { showConfigDialog = false }
-        )
-    }
-
-    if (showClearConfirm) {
+    if (showBrains) {
         AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
+            onDismissRequest = { if (downloadingBrainId == null) showBrains = false },
             containerColor = CardDark,
-            title = { Text("Limpar conversa?", color = LunaPink) },
+            title = { Text("🤖 Cérebros Offline", color = GreenNeon, fontSize = 16.sp) },
             text = {
-                Text(
-                    "Isso limpa apenas as mensagens da tela. Seus Fatos Fixos na memória continuam salvos.",
-                    color = TextLight,
-                    fontSize = 13.sp
-                )
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        "Escolha um cérebro para rodar direto dentro do APK (sem Termux):",
+                        color = TextDim,
+                        fontSize = 12.sp
+                    )
+                    AVAILABLE_BRAINS.forEach { brain ->
+                        val downloaded = remember(brainTick, brain.id) {
+                            LunaEngine.isBrainDownloaded(context, brain)
+                        }
+                        val isSelected = selectedBrainId == brain.id
+                        val isDownloadingThis = downloadingBrainId == brain.id
+                        val isLoadedThis = loadedFlag && isSelected
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    1.dp,
+                                    if (isSelected) GreenNeon else BorderDark,
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .background(BgDark, RoundedCornerShape(8.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(brain.title, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Text(brain.subtitle, color = TextDim, fontSize = 11.sp)
+                            Spacer(Modifier.height(6.dp))
+
+                            if (isDownloadingThis) {
+                                LinearProgressIndicator(
+                                    progress = { downloadProgress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = GreenNeon
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(downloadStatusText, color = GreenNeon, fontSize = 11.sp)
+                                    TextButton(onClick = { downloadCancelRequested = true }) {
+                                        Text("Cancelar", color = MagentaNeon, fontSize = 11.sp)
+                                    }
+                                }
+                            } else if (downloaded) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            selectedBrainId = brain.id
+                                            engineType = EngineType.MOTOR_INTERNO
+                                            prefs.edit()
+                                                .putString("selected_brain_id", brain.id)
+                                                .putString("engine_type", EngineType.MOTOR_INTERNO.name)
+                                                .apply()
+                                            showBrains = false
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = if (isSelected) GreenNeon else BorderDark,
+                                            contentColor = if (isSelected) Color.Black else TextMain
+                                        )
+                                    ) {
+                                        Text(if (isSelected) "Ativo ✓" else "Usar este", fontSize = 11.sp)
+                                    }
+                                    TextButton(onClick = {
+                                        LunaEngine.deleteBrain(context, brain)
+                                        loadedFlag = LunaEngine.loadedModelPath != null
+                                        brainTick++
+                                    }) {
+                                        Text("Excluir", color = MagentaNeon, fontSize = 11.sp)
+                                    }
+                                    if (isLoadedThis) {
+                                        Text("Na RAM", color = CyanInfo, fontSize = 10.sp)
+                                    }
+                                }
+                            } else {
+                                Button(
+                                    enabled = downloadingBrainId == null,
+                                    onClick = {
+                                        downloadingBrainId = brain.id
+                                        downloadProgress = 0f
+                                        downloadCancelRequested = false
+                                        downloadStatusText = "Conectando..."
+                                        scope.launch {
+                                            try {
+                                                val ok = LunaEngine.downloadBrain(
+                                                    context = context,
+                                                    brain = brain,
+                                                    isCancelled = { downloadCancelRequested },
+                                                    onProgress = { got, total ->
+                                                        val gotMb = got / (1024 * 1024)
+                                                        if (total > 0) {
+                                                            downloadProgress = (got.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                                            val totalMb = total / (1024 * 1024)
+                                                            downloadStatusText = "$gotMb MB / $totalMb MB"
+                                                        } else {
+                                                            downloadStatusText = "$gotMb MB baixados"
+                                                        }
+                                                    }
+                                                )
+                                                if (ok) {
+                                                    selectedBrainId = brain.id
+                                                    engineType = EngineType.MOTOR_INTERNO
+                                                    prefs.edit()
+                                                        .putString("selected_brain_id", brain.id)
+                                                        .putString("engine_type", EngineType.MOTOR_INTERNO.name)
+                                                        .apply()
+                                                    brainTick++
+                                                }
+                                            } catch (e: Exception) {
+                                                downloadStatusText = "Erro: ${e.message}"
+                                            } finally {
+                                                downloadingBrainId = null
+                                            }
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                                ) {
+                                    Text("Baixar Agora", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+
+                    if (downloadStatusText.startsWith("Erro:") && downloadingBrainId == null) {
+                        Text(downloadStatusText, color = MagentaNeon, fontSize = 11.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = downloadingBrainId == null,
+                    onClick = { showBrains = false }
+                ) {
+                    Text("Fechar", color = GreenNeon)
+                }
+            }
+        )
+    }
+
+    if (showSettings) {
+        var tmpEngine by remember { mutableStateOf(engineType) }
+        var tmpThreads by remember { mutableIntStateOf(cpuThreads) }
+        var tmpUrl by remember { mutableStateOf(ollamaUrl) }
+        var tmpModel by remember { mutableStateOf(ollamaModel) }
+
+        AlertDialog(
+            onDismissRequest = { showSettings = false },
+            containerColor = CardDark,
+            title = { Text("⚙ Motor & Rede", color = GreenNeon, fontSize = 16.sp) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Onde a LUNA pensa:", color = TextDim, fontSize = 12.sp)
+                    EngineType.entries.forEach { option ->
+                        val active = tmpEngine == option
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, if (active) GreenNeon else BorderDark, RoundedCornerShape(6.dp))
+                                .clickable { tmpEngine = option }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                if (active) "● ${option.label}" else "○ ${option.label}",
+                                color = if (active) GreenNeon else TextMain,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    if (tmpEngine == EngineType.MOTOR_INTERNO) {
+                        Text("Núcleos de CPU (Threads): $tmpThreads", color = TextDim, fontSize = 12.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf(2, 4, 6).forEach { n ->
+                                FilterChip(
+                                    selected = tmpThreads == n,
+                                    onClick = { tmpThreads = n },
+                                    label = { Text("$n") }
+                                )
+                            }
+                        }
+                        if (loadedFlag) {
+                            OutlinedButton(onClick = {
+                                LunaEngine.unloadModel()
+                                loadedFlag = false
+                            }) {
+                                Text("Descarregar modelo da RAM agora", color = MagentaNeon, fontSize = 12.sp)
+                            }
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = tmpUrl,
+                            onValueChange = { tmpUrl = it },
+                            label = { Text("URL Ollama (Wi-Fi ou Termux)") },
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = tmpModel,
+                            onValueChange = { tmpModel = it },
+                            label = { Text("Modelo Ollama") },
+                            singleLine = true
+                        )
+                    }
+                }
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        messages = emptyList()
-                        LunaStorage.saveChat(context, emptyList())
-                        showClearConfirm = false
+                        engineType = tmpEngine
+                        cpuThreads = tmpThreads
+                        ollamaUrl = tmpUrl.trim()
+                        ollamaModel = tmpModel.trim()
+                        prefs.edit()
+                            .putString("engine_type", engineType.name)
+                            .putInt("cpu_threads", cpuThreads)
+                            .putString("ollama_url", ollamaUrl)
+                            .putString("ollama_model", ollamaModel)
+                            .apply()
+                        showSettings = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE11D48))
-                ) { Text("Limpar") }
+                    colors = ButtonDefaults.buttonColors(containerColor = GreenNeon, contentColor = Color.Black)
+                ) { Text("Salvar") }
             },
             dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) {
-                    Text("Cancelar", color = TextDim)
-                }
+                TextButton(onClick = { showSettings = false }) { Text("Cancelar", color = TextDim) }
             }
         )
     }
-}
 
-@Composable
-fun HudChip(label: String, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(BgDark)
-            .border(1.dp, BorderSoft, RoundedCornerShape(6.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 9.dp, vertical = 6.dp)
-    ) {
-        Text(
-            text = label,
-            color = TextLight,
-            fontSize = 12.sp,
-            fontFamily = FontFamily.Monospace
-        )
-    }
-}
-
-@Composable
-fun ChatBubble(
-    entry: ChatEntry,
-    onSpeak: () -> Unit,
-    onStopSpeak: () -> Unit,
-    onSaveFact: () -> Unit
-) {
-    val bg = if (entry.isUser) Color(0xFF14241D) else CardDark
-    val border = if (entry.isUser) LunaGreen.copy(alpha = 0.6f) else LunaPink.copy(alpha = 0.6f)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.dp, border, RoundedCornerShape(8.dp))
-            .padding(11.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (entry.isUser) "FAIXA • ${entry.time}" else "🌙 LUNA (${entry.modeLabel}) • ${entry.time}",
-                color = if (entry.isUser) LunaGreen else LunaPink,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!entry.isUser) {
-                    Text(
-                        text = "🔊",
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable { onSpeak() }
-                    )
-                    Text(
-                        text = "⏹",
-                        fontSize = 13.sp,
-                        modifier = Modifier.clickable { onStopSpeak() }
-                    )
-                }
-                Text(
-                    text = "📌",
-                    fontSize = 13.sp,
-                    modifier = Modifier.clickable { onSaveFact() }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = entry.text,
-            color = TextLight,
-            fontSize = 14.sp,
-            lineHeight = 20.sp
-        )
-    }
-}
-
-@Composable
-fun FactsDialog(
-    facts: List<String>,
-    onAddFact: (String) -> Unit,
-    onDeleteFact: (Int) -> Unit,
-    onExport: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var draft by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardDark,
-        title = { Text("Memória Fixa da Luna", color = LunaPink, fontSize = 16.sp) },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    "Salve metas, valores e fatos importantes para a Luna nunca esquecer.",
-                    color = TextDim,
-                    fontSize = 12.sp
-                )
-                OutlinedTextField(
-                    value = draft,
-                    onValueChange = { draft = it },
-                    placeholder = { Text("Ex: Meu foco é sair das dívidas com meu projeto...", fontSize = 11.sp) },
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextLight,
-                        unfocusedTextColor = TextLight,
-                        focusedBorderColor = LunaPink,
-                        unfocusedBorderColor = BorderSoft
-                    )
-                )
-                Button(
-                    onClick = {
-                        if (draft.isNotBlank()) {
-                            onAddFact(draft)
-                            draft = ""
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = LunaGreen),
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("Salvar na Memória Fixa", color = Color.Black, fontWeight = FontWeight.Bold) }
-
-                facts.forEachIndexed { idx, item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(BgDark, RoundedCornerShape(6.dp))
-                            .padding(8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(item, color = TextLight, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                        Text(
-                            "✕",
-                            color = Color(0xFFF43F5E),
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier
-                                .clickable { onDeleteFact(idx) }
-                                .padding(start = 8.dp)
+    if (showMemory) {
+        var newFact by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showMemory = false },
+            containerColor = CardDark,
+            title = { Text("🧠 Memória Fixa (${pinnedMemories.size})", color = MagentaNeon, fontSize = 16.sp) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newFact,
+                            onValueChange = { newFact = it },
+                            label = { Text("Novo fato fixo") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Button(onClick = {
+                            if (newFact.isNotBlank()) {
+                                persistPinned(pinnedMemories + newFact.trim())
+                                newFact = ""
+                            }
+                        }) { Text("+") }
+                    }
+                    pinnedMemories.forEachIndexed { idx, fact ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, BorderDark, RoundedCornerShape(6.dp))
+                                .padding(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(fact, color = TextMain, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Text(
+                                "✕",
+                                color = MagentaNeon,
+                                modifier = Modifier
+                                    .clickable {
+                                        persistPinned(pinnedMemories.filterIndexed { i, _ -> i != idx })
+                                    }
+                                    .padding(horizontal = 6.dp)
+                            )
+                        }
                     }
                 }
-                OutlinedButton(onClick = onExport, modifier = Modifier.fillMaxWidth()) {
-                    Text("Exportar Backup JSON", color = LunaPink)
-                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showMemory = false }) { Text("Fechar", color = GreenNeon) }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar", color = LunaPink) }
-        }
-    )
+        )
+    }
 }
 
-@Composable
-fun ConfigDialog(
-    config: LunaConfig,
-    ollamaOnline: Boolean,
-    availableModels: List<String>,
-    onSave: (LunaConfig) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val context = LocalContext.current
-    var urlInput by remember { mutableStateOf(config.ollamaUrl) }
-    var modelInput by remember { mutableStateOf(config.modelName) }
-    var voiceInput by remember { mutableStateOf(config.voiceEnabled) }
-
-    val termuxCmd = "termux-wake-lock && OLLAMA_ORIGINS=\"*\" ollama serve"
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CardDark,
-        title = { Text("Conexão Termux + Ollama", color = LunaPink, fontSize = 16.sp) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = if (ollamaOnline) "Status: ONLINE (${availableModels.joinToString()})"
-                    else "Status: OFFLINE — inicie o servidor no Termux abaixo:",
-                    color = if (ollamaOnline) LunaGreen else Color(0xFFFBBF24),
-                    fontSize = 11.sp,
-                    fontFamily = FontFamily.Monospace
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(BgDark, RoundedCornerShape(6.dp))
-                        .border(1.dp, BorderSoft, RoundedCornerShape(6.dp))
-                        .clickable {
-                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("Termux", termuxCmd))
-                            Toast.makeText(context, "Comando copiado!", Toast.LENGTH_SHORT).show()
-                        }
-                        .padding(8.dp)
-                ) {
-                    Text(
-                        "$termuxCmd\n(toque para copiar)",
-                        color = LunaGreen,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-                OutlinedTextField(
-                    value = urlInput,
-                    onValueChange = { urlInput = it },
-                    label = { Text("URL Ollama", fontSize = 11.sp) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextLight,
-                        unfocusedTextColor = TextLight
-                    )
-                )
-                OutlinedTextField(
-                    value = modelInput,
-                    onValueChange = { modelInput = it },
-                    label = { Text("Modelo", fontSize = 11.sp) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = TextLight,
-                        unfocusedTextColor = TextLight
-                    )
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Voz automática (pt-BR)", color = TextLight, fontSize = 13.sp)
-                    Switch(checked = voiceInput, onCheckedChange = { voiceInput = it })
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = { onSave(LunaConfig(urlInput, modelInput, voiceInput)) },
-                colors = ButtonDefaults.buttonColors(containerColor = LunaPink)
-            ) { Text("Salvar", color = Color.Black, fontWeight = FontWeight.Bold) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Fechar", color = TextDim) }
+private fun loadMessages(raw: String?): List<ChatMsg> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        List(arr.length()) { i ->
+            val o = arr.getJSONObject(i)
+            ChatMsg(
+                id = o.optLong("id", i.toLong() + 1L),
+                role = o.optString("role", "user"),
+                text = o.optString("text", ""),
+                pinned = o.optBoolean("pinned", false)
+            )
         }
-    )
+    }.getOrDefault(emptyList())
+}
+
+private fun loadStrings(raw: String?): List<String> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        List(arr.length()) { i -> arr.getString(i) }
+    }.getOrDefault(emptyList())
 }
