@@ -1,10 +1,9 @@
 package com.faixa.luna0048
 
 import android.content.Context
-import com.llamatik.core.platform.GenStream
-import com.llamatik.core.platform.LlamaBridge
+import dev.ffmpegkit.llama.Llama
+import dev.ffmpegkit.llama.LlamaConfig
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,8 +15,6 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 enum class EngineType(val label: String) {
     MOTOR_INTERNO("Motor Interno (App Puro)"),
@@ -35,8 +32,7 @@ data class BrainModel(
     val title: String,
     val subtitle: String,
     val fileName: String,
-    val downloadUrl: String,
-    val isGemma: Boolean
+    val downloadUrl: String
 )
 
 val AVAILABLE_BRAINS = listOf(
@@ -45,16 +41,14 @@ val AVAILABLE_BRAINS = listOf(
         title = "Gemma 3 1B (Recomendado)",
         subtitle = "~760 MB disco • ~1,1 GB RAM • Português limpo",
         fileName = "gemma-3-1b-it-Q4_K_M.gguf",
-        downloadUrl = "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf",
-        isGemma = true
+        downloadUrl = "https://huggingface.co/unsloth/gemma-3-1b-it-GGUF/resolve/main/gemma-3-1b-it-Q4_K_M.gguf"
     ),
     BrainModel(
         id = "qwen25_05b",
         title = "Qwen 2.5 0.5B (Leve p/ Família)",
         subtitle = "~400 MB disco • ~600 MB RAM • Celulares simples",
         fileName = "qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf",
-        isGemma = false
+        downloadUrl = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/qwen2.5-0.5b-instruct-q4_k_m.gguf"
     )
 )
 
@@ -79,6 +73,9 @@ object LunaEngine {
     var loadedModelPath: String? = null
         private set
 
+    private var completeRunner: (suspend (prompt: String, systemPrompt: String, maxTokens: Int) -> String)? = null
+    private var releaseRunner: (suspend () -> Unit)? = null
+
     fun modelsDir(context: Context): File =
         File(context.filesDir, "models").apply { if (!exists()) mkdirs() }
 
@@ -90,7 +87,7 @@ object LunaEngine {
         return f.exists() && f.length() > 50_000_000L
     }
 
-    fun deleteBrain(context: Context, brain: BrainModel) {
+    suspend fun deleteBrain(context: Context, brain: BrainModel) = withContext(Dispatchers.IO) {
         val f = brainFile(context, brain)
         if (loadedModelPath == f.absolutePath) {
             unloadModel()
@@ -100,15 +97,14 @@ object LunaEngine {
         if (part.exists()) part.delete()
     }
 
-    fun unloadModel() {
-        if (loadedModelPath != null) {
-            runCatching { LlamaBridge.shutdown() }
-            loadedModelPath = null
+    suspend fun unloadModel() = withContext(Dispatchers.IO) {
+        val releaser = releaseRunner
+        releaseRunner = null
+        completeRunner = null
+        loadedModelPath = null
+        if (releaser != null) {
+            runCatching { releaser() }
         }
-    }
-
-    fun cancelGeneration() {
-        runCatching { LlamaBridge.nativeCancelGenerate() }
     }
 
     suspend fun downloadBrain(
@@ -211,52 +207,17 @@ object LunaEngine {
         """.trimIndent()
     }
 
-    private fun formatNativePrompt(
-        brain: BrainModel,
-        mode: LunaMode,
-        persona: VoicePersona,
-        pinnedMemories: List<String>,
-        history: List<ChatMsg>,
-        userMsg: String
-    ): String {
-        val sys = buildSystemPrompt(mode, persona, pinnedMemories)
+    private fun buildUserPrompt(history: List<ChatMsg>, userMsg: String): String {
         val recent = history.takeLast(4)
-        val sb = StringBuilder()
-
-        if (brain.isGemma) {
-            sb.append("<start_of_turn>user\n")
-            sb.append("[INSTRUÇÕES]\n").append(sys).append("\n\n")
-            if (recent.isNotEmpty()) {
-                sb.append("[HISTÓRICO RECENTE]\n")
-                for (m in recent) {
-                    val who = if (m.role == "user") "Faixa" else "Lababà"
-                    sb.append(who).append(": ").append(m.text.take(350)).append("\n")
-                }
-                sb.append("\n")
-            }
-            sb.append("[MENSAGEM ATUAL]\n").append(userMsg).append("<end_of_turn>\n")
-            sb.append("<start_of_turn>model\n")
-        } else {
-            sb.append("<|im_start|>system\n").append(sys).append("<|im_end|>\n")
-            for (m in recent) {
-                val r = if (m.role == "user") "user" else "assistant"
-                sb.append("<|im_start|>").append(r).append("\n").append(m.text.take(350)).append("<|im_end|>\n")
-            }
-            sb.append("<|im_start|>user\n").append(userMsg).append("<|im_end|>\n")
-            sb.append("<|im_start|>assistant\n")
+        if (recent.isEmpty()) return userMsg
+        val histText = recent.joinToString("\n") { m ->
+            val who = if (m.role == "user") "Faixa" else "Lababà"
+            "$who: ${m.text.take(300)}"
         }
-        return sb.toString()
+        return "Contexto recente da conversa:\n$histText\n\nMensagem atual:\n$userMsg"
     }
 
-    private fun cleanGeneratedText(raw: String): String {
-        return raw
-            .replace("<end_of_turn>", "")
-            .replace("<|im_end|>", "")
-            .replace("<|endoftext|>", "")
-            .trim()
-    }
-
-    suspend fun streamInternalReply(
+    suspend fun askInternalReply(
         context: Context,
         brain: BrainModel,
         threads: Int,
@@ -264,88 +225,46 @@ object LunaEngine {
         persona: VoicePersona,
         pinnedMemories: List<String>,
         history: List<ChatMsg>,
-        userMsg: String,
-        onDeltaText: (String) -> Unit
+        userMsg: String
     ): String = withContext(Dispatchers.IO) {
         val file = brainFile(context, brain)
         if (!isBrainDownloaded(context, brain)) {
             error("Cérebro '${brain.title}' ainda não foi baixado. Toque no ícone 🤖 acima para baixar.")
         }
 
-        if (loadedModelPath != file.absolutePath) {
+        if (loadedModelPath != file.absolutePath || completeRunner == null) {
             unloadModel()
-            LlamaBridge.updateGenerateParams(
-                temperature = 0.55f,
-                maxTokens = 180,
-                topP = 0.90f,
-                topK = 40,
-                repeatPenalty = 1.15f,
-                contextLength = 768,
-                numThreads = threads.coerceIn(2, 6),
-                useMmap = true,
-                flashAttention = false,
-                gpuLayers = 0
+            val model = Llama.loadModel(
+                modelPath = file.absolutePath,
+                config = LlamaConfig(
+                    contextSize = 768,
+                    threads = threads.coerceIn(2, 6)
+                )
             )
-            val ok = LlamaBridge.initGenerateModel(file.absolutePath)
-            if (!ok) error("Não foi possível carregar o modelo na memória RAM. Tente o Qwen 0.5B mais leve.")
-            loadedModelPath = file.absolutePath
-        } else {
-            LlamaBridge.updateGenerateParams(
-                temperature = 0.55f,
-                maxTokens = 180,
-                topP = 0.90f,
-                topK = 40,
-                repeatPenalty = 1.15f
-            )
-        }
-
-        val prompt = formatNativePrompt(brain, mode, persona, pinnedMemories, history, userMsg)
-
-        suspendCancellableCoroutine { cont ->
-            val acc = StringBuilder()
-            var finished = false
-            val stopMarkers = listOf("<end_of_turn>", "<|im_end|>", "<|endoftext|>")
-
-            cont.invokeOnCancellation {
-                cancelGeneration()
+            completeRunner = { prompt, sys, maxTok ->
+                Llama.complete(
+                    model,
+                    prompt = prompt,
+                    systemPrompt = sys,
+                    maxTokens = maxTok
+                ).text
             }
-
-            LlamaBridge.generateStream(
-                prompt = prompt,
-                callback = object : GenStream {
-                    override fun onDelta(text: String) {
-                        if (finished) return
-                        acc.append(text)
-                        val raw = acc.toString()
-                        val hitStop = stopMarkers.any { raw.contains(it) }
-                        onDeltaText(cleanGeneratedText(raw))
-                        if (hitStop) {
-                            cancelGeneration()
-                        }
-                    }
-
-                    override fun onComplete() {
-                        if (finished) return
-                        finished = true
-                        val finalOut = cleanGeneratedText(acc.toString())
-                        if (cont.isActive) {
-                            cont.resume(finalOut.ifBlank { "Pronto — pode me mandar a próxima mensagem." })
-                        }
-                    }
-
-                    override fun onError(message: String) {
-                        if (finished) return
-                        finished = true
-                        val partial = cleanGeneratedText(acc.toString())
-                        if (partial.isNotBlank()) {
-                            if (cont.isActive) cont.resume(partial)
-                        } else if (cont.isActive) {
-                            cont.resumeWithException(RuntimeException(message.ifBlank { "Erro no motor local" }))
-                        }
-                    }
-                }
-            )
+            releaseRunner = {
+                Llama.releaseModel(model)
+            }
+            loadedModelPath = file.absolutePath
         }
+
+        val runner = completeRunner ?: error("Motor não inicializado.")
+        val sys = buildSystemPrompt(mode, persona, pinnedMemories)
+        val fullUserPrompt = buildUserPrompt(history, userMsg)
+        val raw = runner(fullUserPrompt, sys, 180)
+        raw
+            .replace("<end_of_turn>", "")
+            .replace("<|im_end|>", "")
+            .replace("<|endoftext|>", "")
+            .trim()
+            .ifBlank { "Pronto — pode mandar a próxima mensagem." }
     }
 
     suspend fun askOllamaNetwork(

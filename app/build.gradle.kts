@@ -6,13 +6,13 @@ plugins {
 
 android {
     namespace = "com.faixa.luna0048"
-    compileSdk = 36
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.faixa.luna0048"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
+        versionCode = 5
         versionName = "Lababa-Fenix-1.0"
 
         ndk {
@@ -52,5 +52,5 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.llamatik:core-android:2.5.1")
+    implementation("dev.ffmpegkit-maintained:llama-android:0.1.1")
 }

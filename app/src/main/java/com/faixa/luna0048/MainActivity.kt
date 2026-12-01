@@ -42,6 +42,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -81,7 +83,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        LunaEngine.unloadModel()
+        CoroutineScope(Dispatchers.IO).launch {
+            LunaEngine.unloadModel()
+        }
         super.onDestroy()
     }
 }
@@ -143,7 +147,6 @@ fun LababaPhoenixScreen() {
 
     var inputText by remember { mutableStateOf("") }
     var isThinking by remember { mutableStateOf(false) }
-    var streamingText by remember { mutableStateOf("") }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
     var loadedFlag by remember { mutableStateOf(LunaEngine.loadedModelPath != null) }
@@ -309,13 +312,12 @@ fun LababaPhoenixScreen() {
         val afterUser = messages + userMsg
         persistChat(afterUser)
         isThinking = true
-        streamingText = ""
 
         activeJob = scope.launch {
             runCatching { listState.animateScrollToItem(afterUser.lastIndex) }
             try {
                 val reply = if (engineType == EngineType.MOTOR_INTERNO) {
-                    LunaEngine.streamInternalReply(
+                    LunaEngine.askInternalReply(
                         context = context,
                         brain = selectedBrain,
                         threads = cpuThreads,
@@ -323,10 +325,7 @@ fun LababaPhoenixScreen() {
                         persona = voicePersona,
                         pinnedMemories = pinnedMemories,
                         history = afterUser.dropLast(1),
-                        userMsg = text,
-                        onDeltaText = { partial ->
-                            streamingText = partial
-                        }
+                        userMsg = text
                     )
                 } else {
                     LunaEngine.askOllamaNetwork(
@@ -345,10 +344,6 @@ fun LababaPhoenixScreen() {
                 persistChat(finalMsgs)
                 runCatching { listState.animateScrollToItem(finalMsgs.lastIndex) }
             } catch (_: CancellationException) {
-                val partial = streamingText.trim()
-                if (partial.isNotEmpty()) {
-                    persistChat(afterUser + ChatMsg(role = "luna", text = partial))
-                }
             } catch (e: Exception) {
                 val errMsg = ChatMsg(
                     role = "luna",
@@ -360,7 +355,6 @@ fun LababaPhoenixScreen() {
                 )
                 persistChat(afterUser + errMsg)
             } finally {
-                streamingText = ""
                 isThinking = false
                 activeJob = null
                 loadedFlag = LunaEngine.loadedModelPath != null
@@ -437,8 +431,10 @@ fun LababaPhoenixScreen() {
                         modifier = Modifier
                             .border(1.dp, FlameMagenta, RoundedCornerShape(6.dp))
                             .clickable {
-                                LunaEngine.unloadModel()
-                                loadedFlag = false
+                                scope.launch {
+                                    LunaEngine.unloadModel()
+                                    loadedFlag = false
+                                }
                             }
                             .padding(horizontal = 6.dp, vertical = 4.dp)
                     )
@@ -687,10 +683,10 @@ fun LababaPhoenixScreen() {
                             Text("🐦‍🔥 LABABÀ", color = EmberGold, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                streamingText.ifBlank { "Pensando no celular..." },
-                                color = if (streamingText.isBlank()) TextEmberDim else TextWarm,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp
+                                "Pensando no celular (1ª vez carrega o cérebro na RAM)...",
+                                color = TextEmberDim,
+                                fontSize = 13.sp,
+                                lineHeight = 19.sp
                             )
                         }
                     }
@@ -734,10 +730,7 @@ fun LababaPhoenixScreen() {
 
                 if (isThinking) {
                     IconButton(
-                        onClick = {
-                            LunaEngine.cancelGeneration()
-                            activeJob?.cancel()
-                        },
+                        onClick = { activeJob?.cancel() },
                         modifier = Modifier
                             .background(FlameMagenta, RoundedCornerShape(8.dp))
                             .size(46.dp)
@@ -836,9 +829,11 @@ fun LababaPhoenixScreen() {
                                         Text(if (isSelected) "Ativo ✓" else "Usar este", fontSize = 11.sp)
                                     }
                                     TextButton(onClick = {
-                                        LunaEngine.deleteBrain(context, brain)
-                                        loadedFlag = LunaEngine.loadedModelPath != null
-                                        brainTick++
+                                        scope.launch {
+                                            LunaEngine.deleteBrain(context, brain)
+                                            loadedFlag = LunaEngine.loadedModelPath != null
+                                            brainTick++
+                                        }
                                     }) {
                                         Text("Excluir", color = FlameMagenta, fontSize = 11.sp)
                                     }
@@ -959,8 +954,10 @@ fun LababaPhoenixScreen() {
                         }
                         if (loadedFlag) {
                             OutlinedButton(onClick = {
-                                LunaEngine.unloadModel()
-                                loadedFlag = false
+                                scope.launch {
+                                    LunaEngine.unloadModel()
+                                    loadedFlag = false
+                                }
                             }) {
                                 Text("Descarregar modelo da RAM agora", color = FlameMagenta, fontSize = 12.sp)
                             }
