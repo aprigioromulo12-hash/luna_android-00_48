@@ -219,9 +219,9 @@ object LunaEngine {
                     break
                 }
             }
-            val activeConn = conn ?: return@withLock Result.failure(IllegalStateException("Falha ao conectar."))
+            val activeConn = conn ?: return@withContext Result.failure(IllegalStateException("Falha ao conectar."))
             if (activeConn.responseCode !in 200..299) {
-                return@withLock Result.failure(IllegalStateException("Erro HTTP ${activeConn.responseCode} ao baixar."))
+                return@withContext Result.failure(IllegalStateException("Erro HTTP ${activeConn.responseCode} ao baixar."))
             }
             val total = activeConn.contentLengthLong
             var downloaded = 0L
@@ -272,7 +272,7 @@ object LunaEngine {
                 FileOutputStream(dest).use { output ->
                     input.copyTo(output, bufferSize = 64 * 1024)
                 }
-            } ?: return@withLock Result.failure(IllegalStateException("Não foi possível ler o arquivo."))
+            } ?: return@withContext Result.failure(IllegalStateException("Não foi possível ler o arquivo."))
             Result.success(dest)
         } catch (t: Throwable) {
             Result.failure(t)
