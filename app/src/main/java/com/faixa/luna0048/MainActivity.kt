@@ -267,6 +267,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var showModelsDialog by remember { mutableStateOf(false) }
         var showMemoryDialog by remember { mutableStateOf(false) }
         var showSettingsDialog by remember { mutableStateOf(false) }
+        var showLibraryDialog by remember { mutableStateOf(false) }
+        var showGuideDialog by remember { mutableStateOf(false) }
+        var brainConfig by remember { mutableStateOf(HybridBrain.loadConfig(context)) }
 
         var downloadingId by remember { mutableStateOf<String?>(null) }
         var downloadProgress by remember { mutableStateOf(0f) }
@@ -338,11 +341,18 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     .filter { it.role == "user" || it.role == "assistant" }
                     .map { it.role to it.text }
 
-                val reply = LunaEngine.generateReply(
+                val reply = HybridBrain.generateReplyHybrid(
+                    context = context,
+                    config = brainConfig,
+                    userPrompt = text,
+                    mode = selectedMode,
+                    memoriesText = memories.takeLast(8).joinToString(" | "),
+                    offlineFallback = { LunaEngine.generateReply(
                     userMessage = text,
                     mode = selectedMode,
                     recentHistory = history,
                     memories = memories
+                ).getOrElse { it.message ?: "Erro no modelo offline." } }
                 )
                 isThinking = false
                 reply.onSuccess { answer ->
@@ -480,7 +490,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 .padding(horizontal = 9.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (loadedModel != null) "🤖 Offline" else "🤖 Baixar IA",
+                                text = HybridBrain.chipLabel(brainConfig, loadedModel),
                                 color = if (loadedModel != null) PhoenixGold else TextMain,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -1294,6 +1304,27 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        if (showLibraryDialog) {
+            LibraryDialog(
+                onDismiss = { showLibraryDialog = false },
+                onSendToChat = { txt ->
+                    inputText = txt
+                    currentScreen = "chat"
+                    showLibraryDialog = false
+                }
+            )
+        }
+
+        if (showGuideDialog) {
+            FamilyGuideDialog(
+                onDismiss = { showGuideDialog = false },
+                onOpenEngine = {
+                    showGuideDialog = false
+                    showModelsDialog = true
+                }
+            )
+        }
+
         if (showModelsDialog) {
             Dialog(onDismissRequest = { if (downloadingId == null) showModelsDialog = false }) {
                 Surface(
@@ -1308,6 +1339,19 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        HybridEnginePanel(
+                            config = brainConfig,
+                            onConfigChanged = { brainConfig = it },
+                            onOpenLibrary = {
+                                showModelsDialog = false
+                                showLibraryDialog = true
+                            },
+                            onOpenGuide = {
+                                showModelsDialog = false
+                                showGuideDialog = true
+                            }
+                        )
+
                         Text("🤖 Cérebros Offline", color = PhoenixGold, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                         Text(
                             text = if (loadedModel != null) "Ativo agora: $loadedModel" else "Nenhum cérebro carregado na RAM.",

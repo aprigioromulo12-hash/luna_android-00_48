@@ -83,7 +83,7 @@ object LunaEngine {
                 releaseRunner = null
                 loadedFileName = null
 
-                val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+                val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 6)
                 val model = Llama.loadModel(
                     modelPath = file.absolutePath,
                     config = LlamaConfig(contextSize = 512, threads = threads)
