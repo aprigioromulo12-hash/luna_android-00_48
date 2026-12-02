@@ -352,7 +352,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     mode = selectedMode,
                     recentHistory = history,
                     memories = memories
-                ).getOrElse { it.message ?: "Erro no modelo offline." } }
+                ) }
                 )
                 isThinking = false
                 reply.onSuccess { answer ->

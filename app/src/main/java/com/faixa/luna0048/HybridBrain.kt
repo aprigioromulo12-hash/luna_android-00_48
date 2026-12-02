@@ -100,48 +100,49 @@ object HybridBrain {
         userPrompt: String,
         mode: String,
         memoriesText: String,
-        offlineFallback: suspend () -> String
-    ): String {
+        offlineFallback: suspend () -> Result<String>
+    ): Result<String> {
         val sysPrompt = buildSystemPrompt(mode, memoriesText)
         val cleanPrompt = userPrompt.trim()
-        if (cleanPrompt.isBlank()) return "Pode falar ou escrever sua pergunta."
+        if (cleanPrompt.isBlank()) return Result.success("Pode falar ou escrever sua pergunta.")
 
-        when (config.mode) {
+        return when (config.mode) {
             EngineMode.GEMINI -> {
                 if (config.geminiKey.isBlank()) {
-                    return "Para conversar comigo aqui, toque no botao '🔑 Ligar IA' la em cima e cole sua chave gratis do Google."
+                    Result.success("Para conversar comigo aqui, toque no botao '🔑 Ligar IA' la em cima e cole sua chave gratis do Google.")
+                } else {
+                    val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
+                    if (r.isSuccess) r else Result.success("Nao consegui falar com o Gemini agora: ${r.exceptionOrNull()?.message}")
                 }
-                return callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
-                    .getOrElse { err -> "Nao consegui falar com o Gemini agora: ${err.message}" }
             }
 
             EngineMode.OLLAMA -> {
-                return callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
-                    .getOrElse { err -> "Ollama nao respondeu em ${config.ollamaUrl}: ${err.message}" }
+                val r = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
+                if (r.isSuccess) r else Result.success("Ollama nao respondeu em ${config.ollamaUrl}: ${r.exceptionOrNull()?.message}")
             }
 
             EngineMode.OFFLINE -> {
-                return if (LunaEngine.isModelLoaded()) {
+                if (LunaEngine.isModelLoaded()) {
                     offlineFallback()
                 } else {
-                    "Nenhum modelo sem internet foi baixado ainda. Toque em '🤖' la em cima para ativar o Gemini ou baixar um modelo."
+                    Result.success("Nenhum modelo sem internet foi baixado ainda. Toque em '🤖' la em cima para ativar o Gemini ou baixar um modelo.")
                 }
             }
 
             EngineMode.AUTO -> {
                 if (config.geminiKey.isNotBlank()) {
                     val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
-                    if (gem.isSuccess) return gem.getOrThrow()
+                    if (gem.isSuccess) return gem
                 }
                 if (LunaEngine.isModelLoaded()) {
                     return offlineFallback()
                 }
                 if (config.geminiKey.isBlank()) {
-                    return "Oi! Tudo bem? Falta so 1 passo rapido: toque la em cima em '🔑 Ligar IA', pegue sua chave gratis no botao verde e cole la. Em 1 minuto ja estamos conversando!"
+                    return Result.success("Oi! Tudo bem? Falta so 1 passo rapido: toque la em cima em '🔑 Ligar IA', pegue sua chave gratis no botao verde e cole la. Em 1 minuto ja estamos conversando!")
                 }
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
-                if (ol.isSuccess) return ol.getOrThrow()
-                return "Fiquei sem sinal agora. Confira sua internet ou toque em '⚡ Pronta' la em cima para ver sua chave."
+                if (ol.isSuccess) ol
+                else Result.success("Fiquei sem sinal agora. Confira sua internet ou toque em '⚡ Pronta' la em cima para ver sua chave.")
             }
         }
     }
