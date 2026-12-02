@@ -83,7 +83,7 @@ object LunaEngine {
                 releaseRunner = null
                 loadedFileName = null
 
-                val threads = (Runtime.getRuntime().availableProcessors() - 1).coerceIn(2, 6)
+                val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
                 val model = Llama.loadModel(
                     modelPath = file.absolutePath,
                     config = LlamaConfig(contextSize = 512, threads = threads)
@@ -142,17 +142,16 @@ object LunaEngine {
                 }
 
                 val memHint = if (memories.isNotEmpty()) {
-                    " Fatos guardados: " + memories.takeLast(3).joinToString("; ") + "."
+                    " Fatos: " + memories.takeLast(2).joinToString("; ") + "."
                 } else ""
 
                 val systemPrompt =
-                    "Você é Alababa IA (Luna e Noct), IA da família do Faixa, cria do Rio de Janeiro. " +
-                        "Fale em português do Brasil leve, próximo e honesto, sem forçar gíria e sem usar asteriscos. " +
+                    "Alababa IA do Faixa (RJ). Portugues claro, curto e sem asteriscos. " +
                         modeGuide + memHint
 
-                val historyBlock = recentHistory.takeLast(4).joinToString("\n") { (role, text) ->
+                val historyBlock = recentHistory.takeLast(2).joinToString("\n") { (role, text) ->
                     val who = if (role == "user") "Faixa" else "Alababa"
-                    "$who: ${text.take(180)}"
+                    "$who: ${text.take(120)}"
                 }
 
                 val fullPrompt = if (historyBlock.isNotBlank()) {
@@ -161,7 +160,7 @@ object LunaEngine {
                     userMessage
                 }
 
-                val maxTokens = if (mode == "Conversa") 96 else 128
+                val maxTokens = if (mode == "Conversa") 72 else 110
                 val raw = runner(fullPrompt, systemPrompt, maxTokens)
                 val cleaned = cleanText(raw)
                 if (cleaned.isBlank()) {

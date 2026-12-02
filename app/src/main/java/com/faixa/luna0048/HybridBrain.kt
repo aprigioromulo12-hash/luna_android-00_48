@@ -130,19 +130,22 @@ object HybridBrain {
             }
 
             EngineMode.AUTO -> {
+                var gemErr: String? = null
                 if (config.geminiKey.isNotBlank()) {
                     val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
                     if (gem.isSuccess) return gem
+                    gemErr = gem.exceptionOrNull()?.message
                 }
+                val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues leve, curto e honesto. Modo: $mode."
+                val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
+                if (ol.isSuccess) return ol
                 if (LunaEngine.isModelLoaded()) {
                     return offlineFallback()
                 }
                 if (config.geminiKey.isBlank()) {
-                    return Result.success("Oi! Tudo bem? Falta so 1 passo rapido: toque la em cima em '🔑 Ligar IA', pegue sua chave gratis no botao verde e cole la. Em 1 minuto ja estamos conversando!")
+                    return Result.success("Sem chave Gemini e Ollama desligado. Abra o Termux e rode 'ollama serve' ou toque em '🔑 Ligar IA' pra colar uma chave gratis.")
                 }
-                val ol = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
-                if (ol.isSuccess) ol
-                else Result.success("Fiquei sem sinal agora. Confira sua internet ou toque em '⚡ Pronta' la em cima para ver sua chave.")
+                Result.success("Sem sinal no Gemini (${gemErr ?: "erro"}) e Ollama desligado.")
             }
         }
     }
@@ -176,8 +179,9 @@ object HybridBrain {
         val candidates = linkedSetOf(
             preferredModel.trim().ifBlank { "gemini-3.1-flash-lite" },
             "gemini-3.1-flash-lite",
-            "gemini-3.1-flash-lite-preview",
-            "gemini-flash-latest"
+            "gemini-4-hydrogen",
+            "gemini-2.5-flash-lite",
+            "gemini-2.5-flash"
         )
         var lastErr = "Falha desconhecida"
         for (m in candidates) {
@@ -202,8 +206,8 @@ object HybridBrain {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key.trim()}"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 15000
-                readTimeout = 45000
+                connectTimeout = 8000
+                readTimeout = 15000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -216,8 +220,8 @@ object HybridBrain {
                     put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
                 }))
                 put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.7)
-                    put("maxOutputTokens", 1200)
+                    if (!model.contains("hydrogen")) put("temperature", 0.7)
+                    put("maxOutputTokens", 1024)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
@@ -260,8 +264,8 @@ object HybridBrain {
             val cleanBase = baseUrl.trim().trimEnd('/')
             conn = (URL("$cleanBase/api/chat").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 60000
+                connectTimeout = 1500
+                readTimeout = 35000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -271,6 +275,12 @@ object HybridBrain {
             val payload = JSONObject().apply {
                 put("model", model.trim().ifBlank { "gemma3:1b" })
                 put("stream", false)
+                put("keep_alive", "15m")
+                put("options", JSONObject().apply {
+                    put("num_ctx", 512)
+                    put("num_predict", 120)
+                    put("temperature", 0.6)
+                })
                 put("messages", msgs)
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
