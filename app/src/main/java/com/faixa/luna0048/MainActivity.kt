@@ -3,7 +3,12 @@ package com.faixa.luna0048
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -47,7 +52,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -72,7 +79,15 @@ data class ChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String,
     val text: String,
-    val time: String
+    val time: String,
+    val mediaLabel: String = ""
+)
+
+data class PendingMedia(
+    val name: String,
+    val mimeType: String,
+    val base64Data: String,
+    val isVideo: Boolean
 )
 
 enum class VoiceProfile(val label: String) {
@@ -263,6 +278,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var loadedModel by remember { mutableStateOf(LunaEngine.currentModelName()) }
         var autoSpeak by remember { mutableStateOf(true) }
         var autoSendNextMic by remember { mutableStateOf(false) }
+        var pendingMedia by remember { mutableStateOf<PendingMedia?>(null) }
 
         var showModelsDialog by remember { mutableStateOf(false) }
         var showMemoryDialog by remember { mutableStateOf(false) }
@@ -311,19 +327,28 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         fun nowTime(): String = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
 
-        fun appendMessage(role: String, text: String) {
-            val updated = messages + ChatMessage(role = role, text = text, time = nowTime())
+        fun appendMessage(role: String, text: String, mediaLabel: String = "") {
+            val updated = messages + ChatMessage(role = role, text = text, time = nowTime(), mediaLabel = mediaLabel)
             messages = updated
             saveMessages(context, updated)
         }
 
         fun submitPrompt(rawText: String) {
-            val text = rawText.trim()
+            val media = pendingMedia
+            val raw = rawText.trim()
+            val text = raw.ifBlank {
+                when {
+                    media?.isVideo == true -> "Assista e analise este vídeo em detalhes."
+                    media != null -> "Olhe esta foto e me ajude com o que aparece nela."
+                    else -> ""
+                }
+            }
             if (text.isBlank() || isThinking) return
             inputText = ""
+            pendingMedia = null
             stopSpeaking()
 
-            if (text.startsWith("!lembrar ", ignoreCase = true)) {
+            if (text.startsWith("!lembrar ", ignoreCase = true) && media == null) {
                 val fact = text.removePrefix("!lembrar ").trim()
                 if (fact.isNotBlank()) {
                     memories = memories + fact
@@ -333,7 +358,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 return
             }
 
-            appendMessage("user", text)
+            val mLabel = media?.let { (if (it.isVideo) "🎬 " else "🖼️ ") + it.name } ?: ""
+            appendMessage("user", text, mLabel)
             isThinking = true
 
             scope.launch {
@@ -347,6 +373,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     userPrompt = text,
                     mode = selectedMode,
                     memoriesText = memories.takeLast(8).joinToString(" | "),
+                    mediaMimeType = media?.mimeType,
+                    mediaBase64 = media?.base64Data,
                     offlineFallback = { LunaEngine.generateReply(
                     userMessage = text,
                     mode = selectedMode,
@@ -415,6 +443,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         Toast.makeText(context, "Pronto: ${file.name}", Toast.LENGTH_SHORT).show()
                     }.onFailure { err ->
                         Toast.makeText(context, "Erro: ${err.message}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
+
+        val mediaPickerLauncher = rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri != null) {
+                scope.launch {
+                    val res = readPendingMedia(context, uri)
+                    res.onSuccess { pm ->
+                        pendingMedia = pm
+                        Toast.makeText(context, "Anexado: ${pm.name}", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Erro ao abrir mídia", Toast.LENGTH_LONG).show()
                     }
                 }
             }
@@ -552,8 +596,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                 accent = NeonCyan,
                                 modifier = Modifier.weight(1f)
                             ) {
-                                selectedMode = "Biblioteca"
-                                currentScreen = "chat"
+                                showLibraryDialog = true
                             }
 
                             PainelHotspot(
@@ -1036,6 +1079,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             maxLines = 1
                                         )
                                     }
+                                    HeaderChip("📚 Biblioteca") { showLibraryDialog = true }
                                     HeaderChip("🤖 Cérebros") {
                                         localFiles = LunaEngine.localModels(context)
                                         showModelsDialog = true
@@ -1128,6 +1172,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         }
                                     }
                                 }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    HeaderChip("🔎 Pesquisar Web") {
+                                        if (inputText.isNotBlank()) submitPrompt("Pesquise no Google agora e traga dados atualizados com fontes: $inputText")
+                                        else inputText = "Pesquise na internet agora sobre: "
+                                    }
+                                    HeaderChip("🔗 Ler Link") {
+                                        if (inputText.contains("http", true)) submitPrompt("Leia este link completo e resuma os pontos principais:\n$inputText")
+                                        else inputText = "Leia e resuma este link: "
+                                    }
+                                    HeaderChip("📎 Foto/Vídeo") {
+                                        mediaPickerLauncher.launch(arrayOf("image/*", "video/*"))
+                                    }
+                                    HeaderChip("📝 Resumir") {
+                                        if (inputText.isNotBlank()) submitPrompt("Resuma em pontos curtos e claros:\n$inputText")
+                                        else inputText = "Resuma isso para mim: "
+                                    }
+                                    HeaderChip("🧠 !lembrar") {
+                                        if (inputText.isNotBlank()) submitPrompt("!lembrar $inputText")
+                                        else inputText = "!lembrar "
+                                    }
+                                }
                             }
 
                             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderDim))
@@ -1206,16 +1277,36 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Bold
                                                 )
-                                                if (msg.role == "assistant") {
-                                                    Text(
-                                                        text = "🔊 Ouvir",
-                                                        color = PhoenixGold,
-                                                        fontSize = 11.sp,
-                                                        modifier = Modifier.clickable {
-                                                            speakMessage(msg.text, voiceProfile)
-                                                        }
-                                                    )
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    if (msg.role == "assistant") {
+                                                        Text(
+                                                            text = "🔊 Ouvir",
+                                                            color = PhoenixGold,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                speakMessage(msg.text, voiceProfile)
+                                                            }
+                                                        )
+                                                    }
+                                                    if (msg.role != "system") {
+                                                        Text(
+                                                            text = "📤 Enviar",
+                                                            color = Emerald,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                sharePlainText(context, msg.text)
+                                                            }
+                                                        )
+                                                    }
                                                 }
+                                            }
+                                            if (msg.mediaLabel.isNotBlank()) {
+                                                Text(
+                                                    text = msg.mediaLabel,
+                                                    color = NeonCyan,
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold
+                                                )
                                             }
                                             Text(
                                                 text = msg.text,
@@ -1223,6 +1314,25 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                 fontSize = 14.sp,
                                                 lineHeight = 20.sp
                                             )
+                                            val links = extractLinks(msg.text)
+                                            if (links.isNotEmpty()) {
+                                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                    links.forEach { link ->
+                                                        Text(
+                                                            text = "🔗 Abrir: ${link.removePrefix("https://").removePrefix("http://").take(38)}",
+                                                            color = NeonCyan,
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            modifier = Modifier
+                                                                .clip(RoundedCornerShape(8.dp))
+                                                                .background(Color(0xFF0E2233))
+                                                                .border(1.dp, NeonCyan.copy(alpha = 0.6f), RoundedCornerShape(8.dp))
+                                                                .clickable { openExternalUrl(context, link) }
+                                                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1255,14 +1365,44 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                             Box(Modifier.fillMaxWidth().height(1.dp).background(BorderDim))
 
+                            if (pendingMedia != null) {
+                                val pm = pendingMedia!!
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF10202A))
+                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${if (pm.isVideo) "🎬" else "🖼️"} ${pm.name}",
+                                        color = NeonCyan,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "✕ Remover",
+                                        color = NeonRose,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.clickable { pendingMedia = null }
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .background(SurfaceDark.copy(alpha = 0.96f))
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
+                                IconButton(onClick = { mediaPickerLauncher.launch(arrayOf("image/*", "video/*")) }) {
+                                    Text("📎", fontSize = 20.sp)
+                                }
                                 IconButton(onClick = { launchVoiceInput(autoSend = false) }) {
                                     Text("🎙️", fontSize = 20.sp)
                                 }
@@ -1287,7 +1427,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
                                 Button(
                                     onClick = { submitPrompt(inputText) },
-                                    enabled = !isThinking && inputText.isNotBlank(),
+                                    enabled = !isThinking && (inputText.isNotBlank() || pendingMedia != null),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = EmberOrange,
                                         disabledContainerColor = BorderDim
@@ -1308,9 +1448,14 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             LibraryDialog(
                 onDismiss = { showLibraryDialog = false },
                 onSendToChat = { txt ->
-                    inputText = txt
+                    inputText = if (txt.endsWith(":")) "$txt " else txt
                     currentScreen = "chat"
                     showLibraryDialog = false
+                },
+                onRunNow = { txt ->
+                    currentScreen = "chat"
+                    showLibraryDialog = false
+                    submitPrompt(txt)
                 }
             )
         }
@@ -1780,11 +1925,76 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     id = obj.optString("id", UUID.randomUUID().toString()),
                     role = obj.optString("role", "assistant"),
                     text = obj.optString("text", ""),
-                    time = obj.optString("time", "")
+                    time = obj.optString("time", ""),
+                    mediaLabel = obj.optString("mediaLabel", "")
                 )
             }
         } catch (_: Exception) {
             emptyList()
+        }
+    }
+
+    private suspend fun readPendingMedia(context: Context, uri: Uri): Result<PendingMedia> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cr = context.contentResolver
+            val mime = cr.getType(uri) ?: "application/octet-stream"
+            var name = "arquivo"
+            cr.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (c.moveToFirst() && idx >= 0) name = c.getString(idx) ?: name
+            }
+            if (mime.startsWith("image/")) {
+                val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                var sample = 1
+                while (opts.outWidth / sample > 1400 || opts.outHeight / sample > 1400) sample *= 2
+                val decOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                val bmp = cr.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, decOpts) }
+                    ?: error("Nao consegui abrir a imagem.")
+                val maxSide = maxOf(bmp.width, bmp.height).coerceAtLeast(1)
+                val finalBmp = if (maxSide > 1024) {
+                    val scale = 1024f / maxSide
+                    Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
+                } else bmp
+                val baos = ByteArrayOutputStream()
+                finalBmp.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                if (finalBmp !== bmp) finalBmp.recycle()
+                bmp.recycle()
+                PendingMedia(name, "image/jpeg", Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP), false)
+            } else if (mime.startsWith("video/")) {
+                val bytes = cr.openInputStream(uri)?.use { it.readBytes() } ?: error("Nao consegui abrir o video.")
+                if (bytes.size > 14 * 1024 * 1024) error("Video maior que 14 MB. Envie um video mais curto.")
+                PendingMedia(name, mime, Base64.encodeToString(bytes, Base64.NO_WRAP), true)
+            } else {
+                error("Escolha uma foto ou um video.")
+            }
+        }
+    }
+
+    private fun extractLinks(text: String): List<String> {
+        return Regex("https?://[^\\s\\)\\]>\"']+")
+            .findAll(text)
+            .map { it.value.trimEnd('.', ',', ';', '!', '?') }
+            .distinct()
+            .take(4)
+            .toList()
+    }
+
+    private fun openExternalUrl(context: Context, url: String) {
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onFailure {
+            Toast.makeText(context, "Nao consegui abrir o link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun sharePlainText(context: Context, text: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            context.startActivity(Intent.createChooser(intent, "Enviar resposta"))
         }
     }
 
@@ -1796,6 +2006,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 put("role", msg.role)
                 put("text", msg.text)
                 put("time", msg.time)
+                put("mediaLabel", msg.mediaLabel)
             })
         }
         context.getSharedPreferences("lababa_prefs", Context.MODE_PRIVATE)

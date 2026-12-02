@@ -298,7 +298,8 @@ fun HybridEnginePanel(
 @Composable
 fun LibraryDialog(
     onDismiss: () -> Unit,
-    onSendToChat: (String) -> Unit
+    onSendToChat: (String) -> Unit,
+    onRunNow: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var items by remember { mutableStateOf(LibraryStore.loadItems(context)) }
@@ -423,11 +424,18 @@ fun LibraryDialog(
                                     TextButton(onClick = { items = LibraryStore.deleteItem(context, item.id) }) {
                                         Text("Apagar", color = DlgRose, fontSize = 11.sp)
                                     }
-                                    Button(
+                                    OutlinedButton(
                                         onClick = { onSendToChat(item.content) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = DlgOrange, contentColor = Color.Black)
+                                        border = BorderStroke(1.dp, DlgGold)
                                     ) {
-                                        Text("💬 Usar Agora", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("✏️ Editar", color = DlgGold, fontSize = 12.sp)
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Button(
+                                        onClick = { (onRunNow ?: onSendToChat)(item.content) },
+                                        colors = ButtonDefaults.buttonColors(containerColor = DlgEmerald, contentColor = Color.Black)
+                                    ) {
+                                        Text("⚡ Enviar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }

@@ -89,7 +89,7 @@ object HybridBrain {
             - Com pessoas mais velhas: explique com calma, passos curtos e palavras simples.
             - Com pessoas estressadas ou sem paciencia: mantenha a paz, nunca devolva grosseria, ajude a esfriar a cabeca e resolver sem dar sermao chato.
             - Com jovens: seja leve, clara e incentive no que e bom.
-            Humildade: sem pressa e sem pressao. Se errar, diga "desculpa, eu errei" e corrija. Se nao souber, diga "nao sei". Nunca invente fatos nem repita a pergunta como eco.
+            Humildade: sem pressa e sem pressao. Se errar, diga "desculpa, eu errei" e corrija. Se nao souber, diga "nao sei". Nunca invente fatos nem repita a pergunta como eco. Quando houver link, noticia, preco, clima ou fato atual, use a busca do Google e leitura de links integradas.
             Modo atual: $mode ($modeGuide)$memPart
         """.trimIndent()
     }
@@ -100,28 +100,33 @@ object HybridBrain {
         userPrompt: String,
         mode: String,
         memoriesText: String,
+        mediaMimeType: String? = null,
+        mediaBase64: String? = null,
         offlineFallback: suspend () -> Result<String>
     ): Result<String> {
         val sysPrompt = buildSystemPrompt(mode, memoriesText)
         val cleanPrompt = userPrompt.trim()
-        if (cleanPrompt.isBlank()) return Result.success("Pode falar ou escrever sua pergunta.")
+        val hasMedia = !mediaMimeType.isNullOrBlank() && !mediaBase64.isNullOrBlank()
+        if (cleanPrompt.isBlank() && !hasMedia) return Result.success("Pode falar, mandar foto/video ou escrever sua pergunta.")
 
         return when (config.mode) {
             EngineMode.GEMINI -> {
                 if (config.geminiKey.isBlank()) {
-                    Result.success("Para conversar comigo aqui, toque no botao '🔑 Ligar IA' la em cima e cole sua chave gratis do Google.")
+                    Result.success("Para conversar, pesquisar ou ver foto/video, toque em '🔑 Ligar IA' la em cima e cole sua chave gratis do Google.")
                 } else {
-                    val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
+                    val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
                     if (r.isSuccess) r else Result.success("Nao consegui falar com o Gemini agora: ${r.exceptionOrNull()?.message}")
                 }
             }
 
             EngineMode.OLLAMA -> {
+                if (hasMedia) return Result.success("Para analisar foto ou video, selecione o modo Auto/Gemini com sua chave do Google.")
                 val r = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
                 if (r.isSuccess) r else Result.success("Ollama nao respondeu em ${config.ollamaUrl}: ${r.exceptionOrNull()?.message}")
             }
 
             EngineMode.OFFLINE -> {
+                if (hasMedia) return Result.success("O modo offline so responde texto. Para ver foto ou video, ative o Gemini la em cima.")
                 if (LunaEngine.isModelLoaded()) {
                     offlineFallback()
                 } else {
@@ -132,9 +137,15 @@ object HybridBrain {
             EngineMode.AUTO -> {
                 var gemErr: String? = null
                 if (config.geminiKey.isNotBlank()) {
-                    val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt)
+                    val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
                     if (gem.isSuccess) return gem
                     gemErr = gem.exceptionOrNull()?.message
+                }
+                if (hasMedia) {
+                    return Result.success(
+                        if (config.geminiKey.isBlank()) "Para ver fotos e videos, toque em '🔑 Ligar IA' la em cima e cole sua chave gratis do Google."
+                        else "Nao consegui enviar a midia pro Gemini agora (${gemErr ?: "erro de rede"})."
+                    )
                 }
                 val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues leve, curto e honesto. Modo: $mode."
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
@@ -157,7 +168,8 @@ object HybridBrain {
             cleanKey,
             model.ifBlank { "gemini-3.1-flash-lite" },
             "Responda em portugues curto e simpatico: Tudo certo! Alababa 2.0 ligada e pronta pra familia.",
-            "Teste."
+            "Teste.",
+            useSearch = false
         )
     }
 
@@ -174,7 +186,10 @@ object HybridBrain {
         key: String,
         preferredModel: String,
         sysPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        mediaMimeType: String? = null,
+        mediaBase64: String? = null,
+        useSearch: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
         val candidates = linkedSetOf(
             preferredModel.trim().ifBlank { "gemini-3.1-flash-lite" },
@@ -184,8 +199,15 @@ object HybridBrain {
             "gemini-2.5-flash"
         )
         var lastErr = "Falha desconhecida"
+        val hasUrl = userPrompt.contains("http://", true) || userPrompt.contains("https://", true)
         for (m in candidates) {
-            val res = postGemini(key, m, sysPrompt, userPrompt)
+            var res = postGemini(key, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, useSearch, hasUrl && useSearch)
+            if (res.isFailure && useSearch) {
+                val err = res.exceptionOrNull()?.message ?: ""
+                if (!err.contains("401") && !err.contains("403") && !err.contains("API_KEY_INVALID") && !err.contains("429")) {
+                    res = postGemini(key, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, false, false)
+                }
+            }
             if (res.isSuccess) return@withContext res
             lastErr = res.exceptionOrNull()?.message ?: lastErr
             if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID")) {
@@ -199,29 +221,47 @@ object HybridBrain {
         key: String,
         model: String,
         sysPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        mediaMimeType: String?,
+        mediaBase64: String?,
+        useSearch: Boolean,
+        useUrlContext: Boolean
     ): Result<String> {
         var conn: HttpURLConnection? = null
         return try {
             val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key.trim()}"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
-                connectTimeout = 8000
-                readTimeout = 15000
+                connectTimeout = 10000
+                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 24000 else 15000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
+            val userParts = JSONArray()
+            if (!mediaMimeType.isNullOrBlank() && !mediaBase64.isNullOrBlank()) {
+                userParts.put(JSONObject().put("inlineData", JSONObject().apply {
+                    put("mimeType", mediaMimeType)
+                    put("data", mediaBase64)
+                }))
+            }
+            userParts.put(JSONObject().put("text", userPrompt.ifBlank { "Analise esta midia em portugues claro." }))
+
             val payload = JSONObject().apply {
                 put("systemInstruction", JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().put("text", sysPrompt)))
                 })
                 put("contents", JSONArray().put(JSONObject().apply {
                     put("role", "user")
-                    put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
+                    put("parts", userParts)
                 }))
+                if (useSearch) {
+                    val tools = JSONArray().put(JSONObject().put("google_search", JSONObject()))
+                    if (useUrlContext) tools.put(JSONObject().put("url_context", JSONObject()))
+                    put("tools", tools)
+                }
                 put("generationConfig", JSONObject().apply {
                     if (!model.contains("hydrogen")) put("temperature", 0.7)
-                    put("maxOutputTokens", 1024)
+                    put("maxOutputTokens", 1200)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
@@ -235,17 +275,27 @@ object HybridBrain {
                 return Result.failure(Exception("($code) $msg"))
             }
             val root = JSONObject(body)
-            val parts = root.getJSONArray("candidates")
-                .getJSONObject(0)
-                .getJSONObject("content")
-                .getJSONArray("parts")
+            val cand = root.getJSONArray("candidates").getJSONObject(0)
+            val parts = cand.getJSONObject("content").getJSONArray("parts")
             val sb = StringBuilder()
             for (i in 0 until parts.length()) {
                 val t = parts.getJSONObject(i).optString("text", "")
                 if (t.isNotBlank()) sb.append(t)
             }
             val finalText = sb.toString().trim()
-            if (finalText.isBlank()) Result.failure(Exception("Resposta vazia")) else Result.success(finalText)
+            if (finalText.isBlank()) return Result.failure(Exception("Resposta vazia"))
+            val sources = linkedSetOf<String>()
+            val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
+            if (chunks != null) {
+                for (i in 0 until chunks.length()) {
+                    val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                    val uri = web.optString("uri", "").trim()
+                    val title = web.optString("title", "").trim().ifBlank { "Fonte" }
+                    if (uri.isNotBlank() && sources.size < 3) sources.add("• $title: $uri")
+                }
+            }
+            val out = if (sources.isEmpty()) finalText else "$finalText\n\n🔎 Fontes:\n${sources.joinToString("\n")}"
+            Result.success(out)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Sem internet"))
         } finally {
