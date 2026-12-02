@@ -10,6 +10,7 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
 enum class EngineMode(val id: String, val label: String, val shortLabel: String) {
     AUTO("auto", "Auto (Facil)", "Auto"),
@@ -51,7 +52,7 @@ object HybridBrain {
     fun saveConfig(context: Context, config: BrainConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
-            .putString("gemini_api_key", config.geminiKey.trim())
+            .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
             .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.1-flash-lite" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
@@ -162,7 +163,7 @@ object HybridBrain {
     }
 
     suspend fun testGemini(key: String, model: String): Result<String> {
-        val cleanKey = key.trim()
+        val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
@@ -191,30 +192,83 @@ object HybridBrain {
         mediaBase64: String? = null,
         useSearch: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
+        val cleanKey = key.replace(Regex("\\s+"), "")
+        if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
+
         val candidates = linkedSetOf(
-            preferredModel.trim().ifBlank { "gemini-3.1-flash-lite" },
+            preferredModel.trim().ifBlank { "gemini-3.1-flash-lite-preview" },
+            "gemini-3.1-flash-lite-preview",
             "gemini-3.1-flash-lite",
-            "gemini-4-hydrogen",
+            "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
-            "gemini-2.5-flash"
+            "gemini-flash-latest"
         )
         var lastErr = "Falha desconhecida"
         val hasUrl = userPrompt.contains("http://", true) || userPrompt.contains("https://", true)
-        for (m in candidates) {
-            var res = postGemini(key, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, useSearch, hasUrl && useSearch)
+
+        suspend fun tryModel(m: String): Result<String> {
+            var res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, useSearch, hasUrl && useSearch)
             if (res.isFailure && useSearch) {
                 val err = res.exceptionOrNull()?.message ?: ""
-                if (!err.contains("401") && !err.contains("403") && !err.contains("API_KEY_INVALID") && !err.contains("429")) {
-                    res = postGemini(key, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, false, false)
+                if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("429")) {
+                    res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, false, false)
                 }
             }
+            return res
+        }
+
+        for (m in candidates) {
+            val res = tryModel(m)
             if (res.isSuccess) return@withContext res
             lastErr = res.exceptionOrNull()?.message ?: lastErr
-            if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID")) {
-                break
+            if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID") || lastErr.contains("API key not valid", true)) {
+                return@withContext Result.failure(Exception("Chave recusada pelo Google: $lastErr"))
             }
         }
+
+        val discovered = discoverModels(cleanKey).filterNot { it in candidates }.take(3)
+        for (m in discovered) {
+            val res = tryModel(m)
+            if (res.isSuccess) return@withContext res
+            lastErr = res.exceptionOrNull()?.message ?: lastErr
+        }
         Result.failure(Exception(lastErr))
+    }
+
+    private fun discoverModels(cleanKey: String): List<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(cleanKey, "UTF-8")}"
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 8000
+                readTimeout = 8000
+            }
+            if (conn.responseCode !in 200..299) return emptyList()
+            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
+            val list = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val name = o.optString("name", "").removePrefix("models/")
+                val methods = o.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
+                if (name.contains("gemini", true) && methods.contains("generateContent") && !name.contains("embedding") && !name.contains("tts") && !name.contains("image")) {
+                    list.add(name)
+                }
+            }
+            list.sortedByDescending {
+                when {
+                    it.contains("3.1") && it.contains("flash") -> 4
+                    it.contains("2.5") && it.contains("flash") -> 3
+                    it.contains("flash") -> 2
+                    else -> 1
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     private fun postGemini(
@@ -229,7 +283,9 @@ object HybridBrain {
     ): Result<String> {
         var conn: HttpURLConnection? = null
         return try {
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key.trim()}"
+            val cleanKey = key.replace(Regex("\\s+"), "")
+            val cleanModel = URLEncoder.encode(model.trim(), "UTF-8")
+            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/${cleanModel}:generateContent?key=${URLEncoder.encode(cleanKey, "UTF-8")}"
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
@@ -267,7 +323,7 @@ object HybridBrain {
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+            val body = stream?.let { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).use { r -> r.readText() } } ?: ""
             if (code !in 200..299) {
                 val msg = runCatching {
                     JSONObject(body).getJSONObject("error").getString("message")
