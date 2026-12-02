@@ -197,11 +197,12 @@ object HybridBrain {
 
         val pref = preferredModel.trim()
         val candidates = linkedSetOf<String>().apply {
-            if (pref.isNotBlank() && !pref.contains("2.5") && !pref.contains("2.0")) add(pref)
             add("gemini-3.1-flash-lite-preview")
             add("gemini-3.5-flash-lite")
+            if (pref.isNotBlank() && pref != "gemini-3.1-flash-lite" && !pref.contains("2.5") && !pref.contains("2.0") && !pref.contains("hydrogen")) {
+                add(pref)
+            }
             add("gemini-3.1-flash-lite")
-            add("gemini-flash-latest")
         }
 
         var lastErr = "Falha desconhecida"
@@ -230,50 +231,7 @@ object HybridBrain {
                 return@withContext Result.failure(Exception("Chave recusada pelo Google: $lastErr"))
             }
         }
-
-        val discovered = discoverModels(cleanKey).filterNot { it in candidates }.take(2)
-        for (m in discovered) {
-            val res = tryModel(m)
-            if (res.isSuccess) return@withContext res
-            lastErr = res.exceptionOrNull()?.message ?: lastErr
-        }
         Result.failure(Exception(lastErr))
-    }
-
-    private fun discoverModels(cleanKey: String): List<String> {
-        var conn: HttpURLConnection? = null
-        return try {
-            val url = "https://generativelanguage.googleapis.com/v1beta/models?key=${URLEncoder.encode(cleanKey, "UTF-8")}"
-            conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 8000
-                readTimeout = 8000
-            }
-            if (conn.responseCode !in 200..299) return emptyList()
-            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
-            val arr = JSONObject(body).optJSONArray("models") ?: return emptyList()
-            val list = mutableListOf<String>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: continue
-                val name = o.optString("name", "").removePrefix("models/")
-                val methods = o.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
-                if (name.contains("gemini", true) && methods.contains("generateContent") && !name.contains("embedding") && !name.contains("tts") && !name.contains("image") && !name.contains("2.5") && !name.contains("2.0")) {
-                    list.add(name)
-                }
-            }
-            list.sortedByDescending {
-                when {
-                    it.contains("3.5") && it.contains("flash") -> 4
-                    it.contains("3.1") && it.contains("flash") -> 3
-                    it.contains("flash") -> 2
-                    else -> 1
-                }
-            }
-        } catch (_: Throwable) {
-            emptyList()
-        } finally {
-            conn?.disconnect()
-        }
     }
 
     private fun postGemini(
@@ -321,7 +279,7 @@ object HybridBrain {
                     put("tools", tools)
                 }
                 put("generationConfig", JSONObject().apply {
-                    if (!model.contains("hydrogen")) put("temperature", 0.7)
+                    put("temperature", 0.7)
                     put("maxOutputTokens", 1200)
                 })
             }
