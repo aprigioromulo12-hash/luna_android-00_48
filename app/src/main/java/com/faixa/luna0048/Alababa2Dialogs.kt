@@ -219,7 +219,7 @@ fun HybridEnginePanel(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("gemini-3.1-flash-lite-preview" to "Gemini 3.1 Lite", "gemini-2.5-flash" to "Gemini 2.5 Flash").forEach { (id, lbl) ->
+                listOf("gemini-3.1-flash-lite-preview" to "Gemini 3.1 Lite", "gemini-3.5-flash-lite" to "Gemini 3.5 Lite").forEach { (id, lbl) ->
                     val active = geminiModel == id
                     OutlinedButton(
                         onClick = {

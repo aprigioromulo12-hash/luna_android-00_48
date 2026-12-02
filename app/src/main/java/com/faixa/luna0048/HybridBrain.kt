@@ -195,22 +195,27 @@ object HybridBrain {
         val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
-        val candidates = linkedSetOf(
-            preferredModel.trim().ifBlank { "gemini-3.1-flash-lite-preview" },
-            "gemini-3.1-flash-lite-preview",
-            "gemini-3.1-flash-lite",
-            "gemini-2.5-flash",
-            "gemini-2.5-flash-lite",
-            "gemini-flash-latest"
-        )
+        val pref = preferredModel.trim()
+        val candidates = linkedSetOf<String>().apply {
+            if (pref.isNotBlank() && !pref.contains("2.5") && !pref.contains("2.0")) add(pref)
+            add("gemini-3.1-flash-lite-preview")
+            add("gemini-3.5-flash-lite")
+            add("gemini-3.1-flash-lite")
+            add("gemini-flash-latest")
+        }
+
         var lastErr = "Falha desconhecida"
         val hasUrl = userPrompt.contains("http://", true) || userPrompt.contains("https://", true)
+        val wantsWeb = useSearch && (hasUrl || Regex(
+            "pesquis|busca|procur|internet|google|hoje|agora|pre[cç]o|not[ií]cia|leil[aã]o|clima|tempo|cota[cç][aã]o|2026",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(userPrompt))
 
         suspend fun tryModel(m: String): Result<String> {
-            var res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, useSearch, hasUrl && useSearch)
-            if (res.isFailure && useSearch) {
+            var res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, wantsWeb, hasUrl && wantsWeb)
+            if (res.isFailure && wantsWeb) {
                 val err = res.exceptionOrNull()?.message ?: ""
-                if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("429")) {
+                if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
                     res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, false, false)
                 }
             }
@@ -226,7 +231,7 @@ object HybridBrain {
             }
         }
 
-        val discovered = discoverModels(cleanKey).filterNot { it in candidates }.take(3)
+        val discovered = discoverModels(cleanKey).filterNot { it in candidates }.take(2)
         for (m in discovered) {
             val res = tryModel(m)
             if (res.isSuccess) return@withContext res
@@ -252,14 +257,14 @@ object HybridBrain {
                 val o = arr.optJSONObject(i) ?: continue
                 val name = o.optString("name", "").removePrefix("models/")
                 val methods = o.optJSONArray("supportedGenerationMethods")?.toString().orEmpty()
-                if (name.contains("gemini", true) && methods.contains("generateContent") && !name.contains("embedding") && !name.contains("tts") && !name.contains("image")) {
+                if (name.contains("gemini", true) && methods.contains("generateContent") && !name.contains("embedding") && !name.contains("tts") && !name.contains("image") && !name.contains("2.5") && !name.contains("2.0")) {
                     list.add(name)
                 }
             }
             list.sortedByDescending {
                 when {
-                    it.contains("3.1") && it.contains("flash") -> 4
-                    it.contains("2.5") && it.contains("flash") -> 3
+                    it.contains("3.5") && it.contains("flash") -> 4
+                    it.contains("3.1") && it.contains("flash") -> 3
                     it.contains("flash") -> 2
                     else -> 1
                 }
