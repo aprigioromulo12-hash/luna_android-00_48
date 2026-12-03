@@ -270,6 +270,11 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var currentScreen by remember { mutableStateOf("home") }
         var messages by remember { mutableStateOf(loadMessages(context)) }
         var memories by remember { mutableStateOf(loadMemories(context)) }
+        var isFaixaOwner by remember { mutableStateOf(FaixaVault.isUnlocked(context)) }
+        var faixaMemories by remember { mutableStateOf(FaixaVault.loadFaixaMemories(context)) }
+        var ownerRules by remember { mutableStateOf(FaixaVault.loadOwnerRules(context)) }
+        var showOwnerDialog by remember { mutableStateOf(false) }
+        var ownerSessionMsgIds by remember { mutableStateOf(setOf<String>()) }
         var inputText by remember { mutableStateOf("") }
         var selectedMode by remember { mutableStateOf("Conversa") }
         var voiceProfile by remember { mutableStateOf(VoiceProfile.DUO) }
@@ -327,8 +332,39 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         fun nowTime(): String = SimpleDateFormat("HH:mm", Locale("pt", "BR")).format(Date())
 
+        fun saveToActiveMemory(fact: String) {
+            val clean = fact.trim()
+            if (clean.isBlank()) return
+            if (isFaixaOwner) {
+                if (faixaMemories.none { it.equals(clean, ignoreCase = true) }) {
+                    faixaMemories = faixaMemories + clean
+                    FaixaVault.saveFaixaMemories(context, faixaMemories)
+                }
+            } else {
+                if (memories.none { it.equals(clean, ignoreCase = true) }) {
+                    memories = memories + clean
+                    saveMemories(context, memories)
+                }
+            }
+        }
+
+        fun lockOwnerSession() {
+            FaixaVault.lock(context)
+            isFaixaOwner = false
+            faixaMemories = emptyList()
+            if (ownerSessionMsgIds.isNotEmpty()) {
+                messages = messages.filterNot { it.id in ownerSessionMsgIds }
+                saveMessages(context, messages)
+                ownerSessionMsgIds = emptySet()
+            }
+        }
+
         fun appendMessage(role: String, text: String, mediaLabel: String = "") {
-            val updated = messages + ChatMessage(role = role, text = text, time = nowTime(), mediaLabel = mediaLabel)
+            val msg = ChatMessage(role = role, text = text, time = nowTime(), mediaLabel = mediaLabel)
+            if (isFaixaOwner && role != "system") {
+                ownerSessionMsgIds = ownerSessionMsgIds + msg.id
+            }
+            val updated = messages + msg
             messages = updated
             saveMessages(context, updated)
         }
@@ -348,45 +384,81 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             pendingMedia = null
             stopSpeaking()
 
-            if (text.startsWith("!lembrar ", ignoreCase = true) && media == null) {
-                val fact = text.removePrefix("!lembrar ").trim()
-                if (fact.isNotBlank()) {
-                    memories = memories + fact
-                    saveMemories(context, memories)
-                    appendMessage("system", "Memória salva: $fact")
-                }
+            if (media == null && FaixaVault.matchesOwnerCode(text)) {
+                FaixaVault.unlock(context, text, rememberThisDevice = false)
+                isFaixaOwner = true
+                faixaMemories = FaixaVault.loadFaixaMemories(context)
+                ownerRules = FaixaVault.loadOwnerRules(context)
+                appendMessage("system", "🔐 Modo Faixa ativado (seu código foi ocultado da tela). Memórias e regras do dono liberadas.")
                 return
+            }
+
+            if (media == null && (text.equals("!trancar", true) || text.equals("!bloquear", true) || text.equals("!sair", true))) {
+                lockOwnerSession()
+                appendMessage("system", "🔒 Modo Faixa travado. Papo privado limpo e modo visitante ativo.")
+                return
+            }
+
+            val explicitMem = if (media == null) FaixaVault.extractExplicitCommandMemory(text) else null
+            if (explicitMem != null) {
+                saveToActiveMemory(explicitMem)
+                appendMessage("system", "💾 Gravado na memória (${if (isFaixaOwner) "Faixa" else "Família"}): $explicitMem")
+                return
+            }
+
+            if (media == null) {
+                FaixaVault.extractNaturalMemory(text)?.let { saveToActiveMemory(it) }
             }
 
             val mLabel = media?.let { (if (it.isVideo) "🎬 " else "🖼️ ") + it.name } ?: ""
             appendMessage("user", text, mLabel)
+
+            val online = FaixaVault.isInternetAvailable(context)
+            if (!online && FaixaVault.needsLiveInternet(text)) {
+                appendMessage("system", "⚠️ [SEM INTERNET] O celular está offline agora. Não consigo varrer ou buscar na internet sem conexão.")
+                return
+            }
+
             isThinking = true
 
             scope.launch {
                 val history = messages.dropLast(1)
                     .filter { it.role == "user" || it.role == "assistant" }
                     .map { it.role to it.text }
+                val activeMems = if (isFaixaOwner) faixaMemories else memories
+                val guardedMode = FaixaVault.buildModeDirective(selectedMode, isFaixaOwner, ownerRules, online)
+                val promptWithHistory = if (media == null) FaixaVault.attachHistory(history, text) else text
 
                 val reply = HybridBrain.generateReplyHybrid(
                     context = context,
                     config = brainConfig,
-                    userPrompt = text,
-                    mode = selectedMode,
-                    memoriesText = memories.takeLast(8).joinToString(" | "),
+                    userPrompt = promptWithHistory,
+                    mode = guardedMode,
+                    memoriesText = activeMems.takeLast(10).joinToString(" | "),
                     mediaMimeType = media?.mimeType,
                     mediaBase64 = media?.base64Data,
-                    offlineFallback = { LunaEngine.generateReply(
-                    userMessage = text,
-                    mode = selectedMode,
-                    recentHistory = history,
-                    memories = memories
-                ) }
+                    offlineFallback = {
+                        LunaEngine.generateReply(
+                            userMessage = text,
+                            mode = selectedMode,
+                            recentHistory = history,
+                            memories = activeMems
+                        ).map { "🤖 [Offline Local • Sem internet]\n\n$it" }
+                    }
                 )
                 isThinking = false
-                reply.onSuccess { answer ->
-                    appendMessage("assistant", answer)
+                reply.onSuccess { rawAnswer ->
+                    val (cleanAns, autoFacts) = FaixaVault.extractModelMemoryTags(rawAnswer)
+                    autoFacts.forEach { saveToActiveMemory(it) }
+                    val tagged = when {
+                        cleanAns.startsWith("🤖") -> cleanAns
+                        !online || brainConfig.mode == EngineMode.OFFLINE || brainConfig.mode == EngineMode.OLLAMA ->
+                            "🤖 [Local/Offline • Sem internet]\n\n$cleanAns"
+                        else -> "$cleanAns\n\n🌐 [Gemini Online]"
+                    }
+                    appendMessage("assistant", tagged)
                     if (autoSpeak) {
-                        speakMessage(answer, voiceProfile)
+                        speakMessage(cleanAns, voiceProfile)
                     }
                 }.onFailure { err ->
                     appendMessage("system", err.message ?: "Erro ao gerar resposta.")
@@ -508,7 +580,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         ) {
                             Text("🐦‍🔥", fontSize = 56.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text("ALABABA IA", color = PhoenixGold, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("ALABABA IA 2.1", color = PhoenixGold, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                             Text("CRIADO POR FAIXA", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1084,8 +1156,13 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         localFiles = LunaEngine.localModels(context)
                                         showModelsDialog = true
                                     }
-                                    HeaderChip("🧠 ${memories.size}") { showMemoryDialog = true }
-                                    HeaderChip("💾 Backup") { shareBackup(context, messages, memories) }
+                                    HeaderChip(if (isFaixaOwner) "🔓 Faixa" else "🔐 Código") {
+                                        showOwnerDialog = true
+                                    }
+                                    HeaderChip("🧠 ${if (isFaixaOwner) faixaMemories.size else memories.size}") {
+                                        if (isFaixaOwner) showOwnerDialog = true else showMemoryDialog = true
+                                    }
+                                    HeaderChip("💾 Backup") { shareBackup(context, messages, if (isFaixaOwner) faixaMemories else memories) }
                                     HeaderChip("⚙️ Voz") {
                                         refreshPtVoices()
                                         showSettingsDialog = true
@@ -1221,7 +1298,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("🐦‍🔥 Alababa IA Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            Text("🐦‍🔥 Alababa IA 2.1 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = if (loadedModel != null) {
                                                     "Modo: $selectedMode • Cérebro: $loadedModel"
@@ -1269,9 +1346,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             ) {
                                                 Text(
                                                     text = when {
-                                                        isUser -> "FAIXA • ${msg.time}"
+                                                        isUser -> "${if (isFaixaOwner) "FAIXA ✓" else "FAMÍLIA"} • ${msg.time}"
                                                         isSystem -> "SISTEMA • ${msg.time}"
-                                                        else -> "ALABABA • ${msg.time}"
+                                                        else -> "ALABABA 2.1 • ${msg.time}"
                                                     },
                                                     color = borderColor,
                                                     fontSize = 10.sp,
@@ -1285,6 +1362,17 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                             fontSize = 11.sp,
                                                             modifier = Modifier.clickable {
                                                                 speakMessage(msg.text, voiceProfile)
+                                                            }
+                                                        )
+                                                    }
+                                                    if (msg.role != "system") {
+                                                        Text(
+                                                            text = "💾 Gravar",
+                                                            color = Emerald,
+                                                            fontSize = 11.sp,
+                                                            modifier = Modifier.clickable {
+                                                                saveToActiveMemory(msg.text.take(220))
+                                                                Toast.makeText(context, "Gravado na memória!", Toast.LENGTH_SHORT).show()
                                                             }
                                                         )
                                                     }
@@ -1442,6 +1530,23 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     }
                 }
             }
+        }
+
+        if (showOwnerDialog) {
+            FaixaOwnerDialog(
+                isOwner = isFaixaOwner,
+                faixaMemories = faixaMemories,
+                ownerRules = ownerRules,
+                onDismiss = { showOwnerDialog = false },
+                onUnlocked = { mems, rules ->
+                    isFaixaOwner = true
+                    faixaMemories = mems
+                    ownerRules = rules
+                },
+                onLocked = { lockOwnerSession() },
+                onSaveRules = { ownerRules = it },
+                onSaveMemories = { faixaMemories = it }
+            )
         }
 
         if (showLibraryDialog) {
@@ -2012,7 +2117,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         context.getSharedPreferences("lababa_prefs", Context.MODE_PRIVATE)
             .edit()
             .putString("chat_history", arr.toString())
-            .apply()
+            .commit()
     }
 
     private fun loadMemories(context: Context): List<String> {
@@ -2032,7 +2137,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         context.getSharedPreferences("lababa_prefs", Context.MODE_PRIVATE)
             .edit()
             .putString("memories", arr.toString())
-            .apply()
+            .commit()
     }
 
     private fun loadBizProfile(context: Context): BusinessProfile {
