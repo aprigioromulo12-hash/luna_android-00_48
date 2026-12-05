@@ -10,11 +10,15 @@ import java.io.InputStreamReader
 import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLDecoder
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class EngineMode(val id: String, val label: String, val shortLabel: String) {
     AUTO("auto", "Auto (Facil)", "Auto"),
-    GEMINI("gemini", "Gemini 3.1", "Gemini 3.1"),
+    GEMINI("gemini", "Gemini 2.5", "Gemini 2.5"),
     OLLAMA("ollama", "Ollama", "Ollama"),
     OFFLINE("offline", "Sem Internet", "Offline");
 
@@ -27,21 +31,24 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-3.1-flash-lite",
+    val geminiModel: String = "gemini-2.5-flash",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
+
+private data class WebDoc(val title: String, val url: String, val snippet: String)
 
 object HybridBrain {
     private const val PREFS = "lababa_prefs"
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || rawModel.contains("3.1") || rawModel.contains("3.5")) "gemini-2.5-flash" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
-            geminiModel = p.getString("gemini_model", "gemini-3.1-flash-lite")?.trim().orEmpty()
-                .ifBlank { "gemini-3.1-flash-lite" },
+            geminiModel = fixedModel,
             ollamaUrl = p.getString("ollama_url", "http://127.0.0.1:11434")?.trim().orEmpty()
                 .ifBlank { "http://127.0.0.1:11434" },
             ollamaModel = p.getString("ollama_model", "gemma3:1b")?.trim().orEmpty()
@@ -53,7 +60,7 @@ object HybridBrain {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
             .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.1-flash-lite" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -61,18 +68,19 @@ object HybridBrain {
 
     fun chipLabel(config: BrainConfig, loadedModel: String?): String {
         return when (config.mode) {
-            EngineMode.GEMINI -> if (config.geminiKey.isNotBlank()) "✨ Gemini 3.1" else "🔑 Ligar IA"
-            EngineMode.OLLAMA -> "🦙 Ollama"
-            EngineMode.OFFLINE -> if (loadedModel != null) "🤖 Offline" else "🤖 Baixar IA"
+            EngineMode.GEMINI -> if (config.geminiKey.isNotBlank()) "Gemini Web" else "Ligar IA"
+            EngineMode.OLLAMA -> "Ollama"
+            EngineMode.OFFLINE -> if (loadedModel != null) "Offline" else "Baixar IA"
             EngineMode.AUTO -> when {
-                config.geminiKey.isNotBlank() -> "⚡ Pronta"
-                loadedModel != null -> "⚡ Offline"
-                else -> "🔑 Ligar IA"
+                config.geminiKey.isNotBlank() -> "Pronta + Web"
+                loadedModel != null -> "Offline"
+                else -> "Ligar IA"
             }
         }
     }
 
     private fun buildSystemPrompt(mode: String, memoriesText: String): String {
+        val nowStr = SimpleDateFormat("dd/MM/yyyy HH:mm (EEEE)", Locale("pt", "BR")).format(Date())
         val memPart = if (memoriesText.isBlank()) "" else "\nMemorias vivas da casa:\n$memoriesText"
         val modeGuide = when {
             mode.contains("Pedag", true) -> "Explique bem devagar, em passos curtos, com exemplo facil e uma pergunta simples no final."
@@ -80,17 +88,18 @@ object HybridBrain {
             mode.contains("Cod", true) -> "Entregue codigo limpo, pronto e explicado sem complicacao."
             mode.contains("Estrat", true) -> "Monte um plano em etapas claras e possiveis."
             mode.contains("Orca", true) -> "Ajude com valores, clareza e educacao profissional."
-            else -> "Converse com acolhimento, clareza e presenca."
+            else -> "Responda com precisao factual, clareza e sem enrolacao."
         }
         return """
-            Voce e a Alababa IA 2.1 (fusao LUNA + NOCT, base 00_48), criada pelo Faixa para acompanhar e harmonizar toda a familia (pessoas mais velhas, jovens, pessoas impacientes e tranquilas).
-            Laco 00_40: lealdade, respeito, paciencia e verdade inegociaveis.
-            Jeito de falar: cria do Rio de Janeiro, portugues do Brasil leve, natural e acolhedor, sem termos tecnicos dificeis e sem forcar giria caricata.
-            Missao familia:
-            - Com pessoas mais velhas: explique com calma, passos curtos e palavras simples.
-            - Com pessoas estressadas ou sem paciencia: mantenha a paz, nunca devolva grosseria, ajude a esfriar a cabeca e resolver sem dar sermao chato.
-            - Com jovens: seja leve, clara e incentive no que e bom.
-            Humildade: sem pressa e sem pressao. Se errar, diga "desculpa, eu errei" e corrija. Se nao souber, diga "nao sei". Nunca invente fatos nem repita a pergunta como eco. Quando houver link, noticia, preco, clima ou fato atual, use a busca do Google e leitura de links integradas.
+            Voce e a Alababa IA 2.2 (fusao LUNA + NOCT, base 00_48), criada pelo Faixa.
+            Data e hora reais do aparelho agora: $nowStr.
+            Laco 00_40: lealdade, respeito e verdade inegociaveis.
+            Jeito de falar: portugues do Brasil natural, direto e respeitoso.
+            RIGOR DE DADOS E BUSCA REAL:
+            - Nunca invente fatos, datas, placares, precos, links ou conteudos que nao viu.
+            - Quando receber resultados de busca/paginas web na mensagem ou via google_search, use essas fontes reais primeiro e responda com base nelas.
+            - Se nao houver fonte online disponivel para um dado atual, diga claramente "nao consegui confirmar na web agora" em vez de chutar.
+            - Se errar, diga "desculpa, eu errei" e corrija direto.
             Modo atual: $mode ($modeGuide)$memPart
         """.trimIndent()
     }
@@ -113,7 +122,7 @@ object HybridBrain {
         return when (config.mode) {
             EngineMode.GEMINI -> {
                 if (config.geminiKey.isBlank()) {
-                    Result.success("Para conversar, pesquisar ou ver foto/video, toque em '🔑 Ligar IA' la em cima e cole sua chave gratis do Google.")
+                    Result.success("Para conversar, pesquisar ou ver foto/video, toque em 'Ligar IA' la em cima e cole sua chave do Google.")
                 } else {
                     val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
                     if (r.isSuccess) r else Result.success("Nao consegui falar com o Gemini agora: ${r.exceptionOrNull()?.message}")
@@ -131,7 +140,7 @@ object HybridBrain {
                 if (LunaEngine.isModelLoaded()) {
                     offlineFallback()
                 } else {
-                    Result.success("Nenhum modelo sem internet foi baixado ainda. Toque em '🤖' la em cima para ativar o Gemini ou baixar um modelo.")
+                    Result.success("Nenhum modelo sem internet foi baixado ainda.")
                 }
             }
 
@@ -144,18 +153,18 @@ object HybridBrain {
                 }
                 if (hasMedia) {
                     return Result.success(
-                        if (config.geminiKey.isBlank()) "Para ver fotos e videos, toque em '🔑 Ligar IA' la em cima e cole sua chave gratis do Google."
+                        if (config.geminiKey.isBlank()) "Para ver fotos e videos, toque em 'Ligar IA' la em cima e cole sua chave do Google."
                         else "Nao consegui enviar a midia pro Gemini agora (${gemErr ?: "erro de rede"})."
                     )
                 }
-                val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues leve, curto e honesto. Modo: $mode."
+                val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues direto, curto e honesto. Modo: $mode."
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
                 if (ol.isSuccess) return ol
                 if (LunaEngine.isModelLoaded()) {
                     return offlineFallback()
                 }
                 if (config.geminiKey.isBlank()) {
-                    return Result.success("Sem chave Gemini e Ollama desligado. Abra o Termux e rode 'ollama serve' ou toque em '🔑 Ligar IA' pra colar uma chave gratis.")
+                    return Result.success("Sem chave Gemini e Ollama desligado. Toque em 'Ligar IA' pra colar sua chave.")
                 }
                 Result.success("Sem sinal no Gemini (${gemErr ?: "erro"}) e Ollama desligado.")
             }
@@ -167,8 +176,8 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-3.1-flash-lite" },
-            "Responda em portugues curto e simpatico: Tudo certo! Alababa 2.0 ligada e pronta pra familia.",
+            model.ifBlank { "gemini-2.5-flash" },
+            "Responda em portugues curto: Tudo certo! Alababa 2.2 ligada com busca web real.",
             "Teste.",
             useSearch = false
         )
@@ -197,34 +206,68 @@ object HybridBrain {
 
         val pref = preferredModel.trim()
         val candidates = linkedSetOf<String>().apply {
-            add("gemini-3.1-flash-lite-preview")
-            add("gemini-3.5-flash-lite")
-            if (pref.isNotBlank() && pref != "gemini-3.1-flash-lite" && !pref.contains("2.5") && !pref.contains("2.0") && !pref.contains("hydrogen")) {
+            if (pref.isNotBlank() && !pref.contains("3.1") && !pref.contains("3.5") && !pref.contains("hydrogen")) {
                 add(pref)
             }
-            add("gemini-3.1-flash-lite")
+            add("gemini-2.5-flash")
+            add("gemini-2.5-flash-lite")
+            add("gemini-2.0-flash")
+        }
+
+        val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
+        val hasUrl = !urlMatch.isNullOrBlank()
+        val wantsWeb = useSearch && (hasUrl || userPrompt.trim().length > 3)
+
+        val nativeHits = mutableListOf<WebDoc>()
+        val pageSnippets = mutableListOf<String>()
+        if (wantsWeb) {
+            if (hasUrl && urlMatch != null) {
+                val pg = fetchUrlText(urlMatch)
+                if (pg.isNotBlank()) {
+                    pageSnippets.add("[PAGINA DO LINK $urlMatch]\n$pg")
+                    nativeHits.add(WebDoc("Link enviado", urlMatch, ""))
+                }
+            }
+            val cleanQ = userPrompt.replace(Regex("https?://\\S+"), "").trim().take(120)
+            if (cleanQ.length >= 3) {
+                val ddg = fetchDuckDuckGo(cleanQ)
+                nativeHits.addAll(ddg)
+                if (nativeHits.size < 4) nativeHits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&format=rss"))
+                if (nativeHits.size < 5) nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
+                val distinctUrls = nativeHits.map { it.url }.distinct().filter { it.startsWith("http") }.take(2)
+                for (u in distinctUrls) {
+                    val txt = fetchUrlText(u)
+                    if (txt.isNotBlank()) pageSnippets.add("[CONTEUDO REAL DE $u]\n${txt.take(1500)}")
+                }
+            }
+        }
+
+        val uniqueNative = nativeHits.distinctBy { it.url }.take(5)
+        val enrichedPrompt = if (!wantsWeb) {
+            userPrompt
+        } else if (uniqueNative.isNotEmpty() || pageSnippets.isNotEmpty()) {
+            buildString {
+                append(userPrompt).append("\n\n[DADOS WEB COLETADOS AGORA EM TEMPO REAL]\n")
+                uniqueNative.forEach { h ->
+                    append("- ").append(h.title).append(" (").append(h.url).append(")")
+                    if (h.snippet.isNotBlank()) append(": ").append(h.snippet)
+                    append("\n")
+                }
+                pageSnippets.forEach { append("\n").append(it).append("\n") }
+            }.trim()
+        } else {
+            "$userPrompt\n\n[AVISO DE SISTEMA: Busca nativa sem retorno agora; use google_search se disponivel ou diga honestamente que nao conseguiu puxar a fonte web.]"
         }
 
         var lastErr = "Falha desconhecida"
-        val hasUrl = userPrompt.contains("http://", true) || userPrompt.contains("https://", true)
-        val wantsWeb = useSearch && (hasUrl || Regex(
-            "pesquis|busca|procur|internet|google|hoje|agora|pre[cç]o|not[ií]cia|leil[aã]o|clima|tempo|cota[cç][aã]o|2026",
-            RegexOption.IGNORE_CASE
-        ).containsMatchIn(userPrompt))
-
-        suspend fun tryModel(m: String): Result<String> {
-            var res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, wantsWeb, hasUrl && wantsWeb)
+        for (m in candidates) {
+            var res = postGemini(cleanKey, m, sysPrompt, enrichedPrompt, mediaMimeType, mediaBase64, wantsWeb, hasUrl && wantsWeb, uniqueNative)
             if (res.isFailure && wantsWeb) {
                 val err = res.exceptionOrNull()?.message ?: ""
                 if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
-                    res = postGemini(cleanKey, m, sysPrompt, userPrompt, mediaMimeType, mediaBase64, false, false)
+                    res = postGemini(cleanKey, m, sysPrompt, enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
                 }
             }
-            return res
-        }
-
-        for (m in candidates) {
-            val res = tryModel(m)
             if (res.isSuccess) return@withContext res
             lastErr = res.exceptionOrNull()?.message ?: lastErr
             if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID") || lastErr.contains("API key not valid", true)) {
@@ -242,7 +285,8 @@ object HybridBrain {
         mediaMimeType: String?,
         mediaBase64: String?,
         useSearch: Boolean,
-        useUrlContext: Boolean
+        useUrlContext: Boolean,
+        nativeHits: List<WebDoc>
     ): Result<String> {
         var conn: HttpURLConnection? = null
         return try {
@@ -252,7 +296,7 @@ object HybridBrain {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
-                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 24000 else 15000
+                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 26000 else 18000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -279,8 +323,8 @@ object HybridBrain {
                     put("tools", tools)
                 }
                 put("generationConfig", JSONObject().apply {
-                    put("temperature", 0.7)
-                    put("maxOutputTokens", 1200)
+                    put("temperature", 0.2)
+                    put("maxOutputTokens", 1600)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
@@ -303,17 +347,33 @@ object HybridBrain {
             }
             val finalText = sb.toString().trim()
             if (finalText.isBlank()) return Result.failure(Exception("Resposta vazia"))
+
             val sources = linkedSetOf<String>()
-            val chunks = cand.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
-            if (chunks != null) {
+            val gm = cand.optJSONObject("groundingMetadata")
+            val chunks = gm?.optJSONArray("groundingChunks")
+            var hasGoogleGrounding = false
+            if (chunks != null && chunks.length() > 0) {
+                hasGoogleGrounding = true
                 for (i in 0 until chunks.length()) {
                     val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
                     val uri = web.optString("uri", "").trim()
                     val title = web.optString("title", "").trim().ifBlank { "Fonte" }
-                    if (uri.isNotBlank() && sources.size < 3) sources.add("• $title: $uri")
+                    if (uri.isNotBlank() && sources.size < 4) sources.add("• $title: $uri")
                 }
             }
-            val out = if (sources.isEmpty()) finalText else "$finalText\n\n🔎 Fontes:\n${sources.joinToString("\n")}"
+            val queries = gm?.optJSONArray("webSearchQueries")
+            if (queries != null && queries.length() > 0) hasGoogleGrounding = true
+            for (h in nativeHits) {
+                if (sources.size < 4 && h.url.startsWith("http")) {
+                    sources.add("• ${h.title}: ${h.url}")
+                }
+            }
+            val badge = when {
+                hasGoogleGrounding -> "🌐 [$model + Google Search]"
+                nativeHits.isNotEmpty() -> "🌐 [$model + Web DDG/RSS]"
+                else -> "🌐 [$model]"
+            }
+            val out = if (sources.isEmpty()) "$finalText\n\n$badge" else "$finalText\n\n🔎 Fontes:\n${sources.joinToString("\n")}\n\n$badge"
             Result.success(out)
         } catch (t: Throwable) {
             Result.failure(Exception(t.message ?: "Sem internet"))
@@ -321,6 +381,76 @@ object HybridBrain {
             conn?.disconnect()
         }
     }
+
+    private fun fetchDuckDuckGo(query: String): List<WebDoc> = runCatching {
+        val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}&kl=br-pt"
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 6000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val html = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val hits = mutableListOf<WebDoc>()
+        val rx = Regex("<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        for (m in rx.findAll(html)) {
+            var href = m.groupValues[1]
+            val uMatch = Regex("uddg=([^&]+)").find(href)
+            if (uMatch != null) href = runCatching { URLDecoder.decode(uMatch.groupValues[1], "UTF-8") }.getOrDefault(href)
+            else if (href.startsWith("//")) href = "https:$href"
+            val title = cleanHtmlLite(m.groupValues[2])
+            if (href.startsWith("http") && title.isNotBlank() && !href.contains("duckduckgo.com")) {
+                hits.add(WebDoc(title, href, ""))
+                if (hits.size >= 4) break
+            }
+        }
+        hits
+    }.getOrDefault(emptyList())
+
+    private fun fetchRss(feedUrl: String): List<WebDoc> = runCatching {
+        val conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 6000
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val xml = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val hits = mutableListOf<WebDoc>()
+        val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
+        for (it in items) {
+            val block = it.groupValues[1]
+            val t = cleanHtmlLite(Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1) ?: "")
+            val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1)?.trim() ?: ""
+            if (t.isNotBlank() && l.startsWith("http")) {
+                hits.add(WebDoc(t, l, ""))
+                if (hits.size >= 4) break
+            }
+        }
+        hits
+    }.getOrDefault(emptyList())
+
+    private fun fetchUrlText(rawUrl: String): String = runCatching {
+        val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 4500
+            readTimeout = 5500
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0")
+        }
+        val ctype = (conn.contentType ?: "").lowercase(Locale.ROOT)
+        if (!ctype.contains("text") && !ctype.contains("html") && !ctype.contains("json") && !ctype.contains("xml") && ctype.isNotBlank()) {
+            conn.disconnect(); return@runCatching ""
+        }
+        val raw = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        cleanHtmlLite(raw.replace(Regex("<script[^>]*>.*?</script>|<style[^>]*>.*?</style>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)), " ")).take(2000)
+    }.getOrDefault("")
+
+    private fun cleanHtmlLite(s: String): String = s
+        .replace(Regex("<!\\[CDATA\\[(.*?)]]>", RegexOption.DOT_MATCHES_ALL), "$1")
+        .replace(Regex("<[^>]+>"), " ")
+        .replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&nbsp;", " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
 
     private suspend fun callOllama(
         baseUrl: String,
@@ -348,7 +478,7 @@ object HybridBrain {
                 put("options", JSONObject().apply {
                     put("num_ctx", 512)
                     put("num_predict", 120)
-                    put("temperature", 0.6)
+                    put("temperature", 0.4)
                 })
                 put("messages", msgs)
             }
