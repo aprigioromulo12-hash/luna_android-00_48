@@ -1,4 +1,5 @@
 package com.faixa.luna0048
+import android.util.Base64
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
@@ -116,6 +117,16 @@ object HybridBrain {
     ): Result<String> {
         val sysPrompt = buildSystemPrompt(mode, memoriesText)
         val cleanPrompt = userPrompt.trim()
+        val lowP = cleanPrompt.lowercase(Locale.ROOT)
+        if (cleanPrompt.length in 10..220 && (lowP.contains("meu nome") || lowP.contains("eu moro") || lowP.contains("meu time") || lowP.contains("minha familia") || lowP.contains("meu trabalho") || lowP.contains("lembra") || lowP.contains("guarda isso") || lowP.contains("grava isso"))) {
+            runCatching {
+                val cur = FaixaVault.loadFaixaMemories(context).toMutableList()
+                if (cur.none { it.equals(cleanPrompt, true) }) {
+                    cur.add(cleanPrompt)
+                    FaixaVault.saveFaixaMemories(context, cur)
+                }
+            }
+        }
         val hasMedia = !mediaMimeType.isNullOrBlank() && !mediaBase64.isNullOrBlank()
         if (cleanPrompt.isBlank() && !hasMedia) return Result.success("Pode falar, mandar foto/video ou escrever sua pergunta.")
 
@@ -228,13 +239,15 @@ object HybridBrain {
                     nativeHits.add(WebDoc("Link enviado", urlMatch, ""))
                 }
             }
-            val cleanQ = userPrompt.replace(Regex("https?://\\S+"), "").trim().take(120)
-            if (cleanQ.length >= 3) {
-                val ddg = fetchDuckDuckGo(cleanQ)
-                nativeHits.addAll(ddg)
-                if (nativeHits.size < 4) nativeHits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&format=rss"))
-                if (nativeHits.size < 5) nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
-                val distinctUrls = nativeHits.map { it.url }.distinct().filter { it.startsWith("http") }.take(2)
+            val cleanQ = extractSearchKeywords(userPrompt)
+            if (cleanQ.length >= 2) {
+                nativeHits.addAll(fetchBingWeb(cleanQ))
+                nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
+                if (nativeHits.isEmpty()) {
+                    val shortQ = cleanQ.split(" ").take(2).joinToString(" ")
+                    if (shortQ.isNotBlank()) nativeHits.addAll(fetchBingWeb(shortQ))
+                }
+                val distinctUrls = nativeHits.map { it.url }.distinct().filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }.take(2)
                 for (u in distinctUrls) {
                     val txt = fetchUrlText(u)
                     if (txt.isNotBlank()) pageSnippets.add("[CONTEUDO REAL DE $u]\n${txt.take(1500)}")
@@ -394,7 +407,7 @@ object HybridBrain {
             }
             val badge = when {
                 hasGoogleGrounding -> "🌐 [$model + Google Search]"
-                nativeHits.isNotEmpty() -> "🌐 [$model + Web DDG/RSS]"
+                nativeHits.isNotEmpty() -> "🌐 [$model + Bing/GNews]"
                 else -> "🌐 [$model]"
             }
             val out = if (sources.isEmpty()) "$finalText\n\n$badge" else "$finalText\n\n🔎 Fontes:\n${sources.joinToString("\n")}\n\n$badge"
@@ -406,26 +419,59 @@ object HybridBrain {
         }
     }
 
-    private fun fetchDuckDuckGo(query: String): List<WebDoc> = runCatching {
-        val url = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}&kl=br-pt"
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5000
-            readTimeout = 6000
-            setRequestProperty("User-Agent", "Mozilla/5.0")
+    private fun extractSearchKeywords(raw: String): String {
+        val stop = setOf(
+            "oi","ola","me","diz","diga","fala","fale","qual","quais","quem","foi","era","sao",
+            "como","onde","quando","porque","pq","por","favor","pra","para","sobre","voce",
+            "sabe","pode","buscar","busque","pesquisar","pesquise","procurar","procure","internet",
+            "google","web","hoje","agora","aqui","nao","sim","uma","uns","das","dos","que",
+            "com","em","no","na","nos","nas","do","da","de","e","o","a","os","as","um","se","ao","pelo","pela","esse","essa","isso","este","esta"
+        )
+        val clean = raw.replace(Regex("https?://\\S+"), " ")
+            .replace(Regex("[^\\p{L}\\p{N}\\s-]"), " ")
+            .trim()
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val kw = words.filter { it.lowercase(Locale.ROOT) !in stop && it.length > 1 }
+        return (if (kw.isNotEmpty()) kw else words).take(6).joinToString(" ").take(80)
+    }
+
+    private fun decodeBingUrl(rawHref: String): String {
+        val href = rawHref.replace("&amp;", "&").trim()
+        val m = Regex("[?&]u=a1([^&]+)").find(href)
+        if (m != null) {
+            val b64 = m.groupValues[1].replace('-', '+').replace('_', '/')
+            val pad = b64 + "=".repeat((4 - b64.length % 4) % 4)
+            val decoded = runCatching {
+                String(Base64.decode(pad, Base64.DEFAULT), Charsets.UTF_8)
+            }.getOrDefault("")
+            if (decoded.startsWith("http")) return decoded
         }
-        val html = conn.inputStream.bufferedReader().use { it.readText() }
+        return href
+    }
+
+    private fun fetchBingWeb(query: String): List<WebDoc> = runCatching {
+        val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
+        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 6000; readTimeout = 7000
+            setRequestProperty("User-Agent", CHROME_UA)
+            setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        }
+        val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         conn.disconnect()
+        if (html.isBlank()) return@runCatching emptyList()
         val hits = mutableListOf<WebDoc>()
-        val rx = Regex("<a[^>]*class=\"result__a\"[^>]*href=\"([^\"]+)\"[^>]*>(.*?)</a>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
-        for (m in rx.findAll(html)) {
-            var href = m.groupValues[1]
-            val uMatch = Regex("uddg=([^&]+)").find(href)
-            if (uMatch != null) href = runCatching { URLDecoder.decode(uMatch.groupValues[1], "UTF-8") }.getOrDefault(href)
-            else if (href.startsWith("//")) href = "https:$href"
-            val title = cleanHtmlLite(m.groupValues[2])
-            if (href.startsWith("http") && title.isNotBlank() && !href.contains("duckduckgo.com")) {
-                hits.add(WebDoc(title, href, ""))
-                if (hits.size >= 4) break
+        val algoRx = Regex("""<li[^>]*class="[^"]*b_algo[^"]*"[^>]*>(.*?)</li>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val linkRx = Regex("""<h2[^>]*>.*?<a[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        val snipRx = Regex("""<p[^>]*>(.*?)</p>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+        for (li in algoRx.findAll(html)) {
+            val blk = li.groupValues[1]
+            val lm = linkRx.find(blk) ?: continue
+            val realUrl = decodeBingUrl(lm.groupValues[1])
+            val title = cleanHtmlLite(lm.groupValues[2])
+            val snip = cleanHtmlLite(snipRx.find(blk)?.groupValues?.get(1).orEmpty()).take(220)
+            if (realUrl.startsWith("http") && title.isNotBlank() && !realUrl.contains("bing.com/ck/")) {
+                hits.add(WebDoc(title, realUrl, snip))
+                if (hits.size >= 5) break
             }
         }
         hits
@@ -433,26 +479,26 @@ object HybridBrain {
 
     private fun fetchRss(feedUrl: String): List<WebDoc> = runCatching {
         val conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 5000
-            readTimeout = 6000
-            setRequestProperty("User-Agent", "Mozilla/5.0")
+            connectTimeout = 6000; readTimeout = 7000
+            setRequestProperty("User-Agent", CHROME_UA)
         }
-        val xml = conn.inputStream.bufferedReader().use { it.readText() }
+        val xml = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         conn.disconnect()
         val hits = mutableListOf<WebDoc>()
-        val items = Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml)
-        for (it in items) {
-            val block = it.groupValues[1]
-            val t = cleanHtmlLite(Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1) ?: "")
-            val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(block)?.groupValues?.get(1)?.trim() ?: ""
+        for (it in Regex("<item>(.*?)</item>", RegexOption.DOT_MATCHES_ALL).findAll(xml)) {
+            val blk = it.groupValues[1]
+            val t = cleanHtmlLite(Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL).find(blk)?.groupValues?.get(1).orEmpty().replace("<![CDATA[", "").replace("]]>", ""))
+            val l = Regex("<link>(.*?)</link>", RegexOption.DOT_MATCHES_ALL).find(blk)?.groupValues?.get(1)?.trim().orEmpty()
+            val pub = cleanHtmlLite(Regex("<pubDate>(.*?)</pubDate>", RegexOption.DOT_MATCHES_ALL).find(blk)?.groupValues?.get(1).orEmpty()).take(22)
+            val desc = cleanHtmlLite(Regex("<description>(.*?)</description>", RegexOption.DOT_MATCHES_ALL).find(blk)?.groupValues?.get(1).orEmpty().replace("<![CDATA[", "").replace("]]>", "")).take(200)
+            val snip = if (pub.isNotBlank()) "[$pub] $desc" else desc
             if (t.isNotBlank() && l.startsWith("http")) {
-                hits.add(WebDoc(t, l, ""))
-                if (hits.size >= 4) break
+                hits.add(WebDoc(t, l, snip))
+                if (hits.size >= 5) break
             }
         }
         hits
     }.getOrDefault(emptyList())
-
     private fun fetchUrlText(rawUrl: String): String = runCatching {
         val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 4500
