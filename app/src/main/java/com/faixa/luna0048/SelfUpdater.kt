@@ -96,8 +96,37 @@ object SelfUpdater {
             }
             return@withContext "Ative 'Permitir desta fonte' na tela que abriu e toque em Atualizar de novo."
         }
-        val dlUrl = "https://github.com/$repoSlug/releases/download/latest/$apkAsset"
-        val conn = openUrlFollow(dlUrl)
+        val ghTok = getGhToken(context)
+        var dlUrl = "https://github.com/$repoSlug/releases/download/latest/$apkAsset"
+        var conn = openUrlFollow(dlUrl, ghTok)
+        if (conn.responseCode !in 200..299 && ghTok.isNotBlank()) {
+            conn.disconnect()
+            val relConn = openUrlFollow("https://api.github.com/repos/$repoSlug/releases/tags/latest", ghTok)
+            if (relConn.responseCode in 200..299) {
+                val assets = JSONObject(relConn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("assets")
+                relConn.disconnect()
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        if (a.optString("name") == apkAsset) {
+                            val apiAsset = a.getString("url")
+                            val c2 = (URL(apiAsset).openConnection() as HttpURLConnection).apply {
+                                instanceFollowRedirects = false
+                                connectTimeout = 15000; readTimeout = 45000
+                                setRequestProperty("Authorization", "Bearer $ghTok")
+                                setRequestProperty("Accept", "application/octet-stream")
+                            }
+                            if (c2.responseCode in 301..308) {
+                                val loc = c2.getHeaderField("Location")
+                                c2.disconnect()
+                                if (!loc.isNullOrBlank()) conn = openUrlFollow(loc)
+                            } else conn = c2
+                            break
+                        }
+                    }
+                }
+            } else relConn.disconnect()
+        }
         val code = conn.responseCode
         if (code !in 200..299) {
             conn.disconnect()
@@ -153,7 +182,7 @@ object SelfUpdater {
             ${oldCode.take(26000)}
         """.trimIndent()
 
-        val gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$geminiKey"
+        val gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$geminiKey"
         val gConn = (URL(gUrl).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15000
