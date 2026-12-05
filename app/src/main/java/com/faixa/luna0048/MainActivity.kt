@@ -288,6 +288,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         var showModelsDialog by remember { mutableStateOf(false) }
         var showMemoryDialog by remember { mutableStateOf(false) }
         var showSettingsDialog by remember { mutableStateOf(false) }
+        var showUpdaterDialog by remember { mutableStateOf(false) }
         var showLibraryDialog by remember { mutableStateOf(false) }
         var showGuideDialog by remember { mutableStateOf(false) }
         var brainConfig by remember { mutableStateOf(HybridBrain.loadConfig(context)) }
@@ -626,6 +627,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     .padding(horizontal = 9.dp, vertical = 6.dp)
                             ) {
                                 Text("📄 OrçaFácil", color = Emerald, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.70f))
+                                    .border(1.dp, BorderDim, RoundedCornerShape(10.dp))
+                                    .clickable { showUpdaterDialog = true }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                Text("🔄", fontSize = 12.sp)
                             }
                             Box(
                                 modifier = Modifier
@@ -1807,6 +1818,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             }
         }
 
+        if (showUpdaterDialog) {
+            SelfUpdateDialog("aprigioromulo12-hash/luna_android-00_48", "alababa_latest.apk", "app/src/main/java/com/faixa/luna0048/HybridBrain.kt", brainConfig.geminiKey) { showUpdaterDialog = false }
+        }
         if (showSettingsDialog) {
             Dialog(onDismissRequest = { showSettingsDialog = false }) {
                 Surface(

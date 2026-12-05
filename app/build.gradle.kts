@@ -12,11 +12,21 @@ android {
         applicationId = "com.faixa.luna0048"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "2.1"
+        versionCode = 8
+        versionName = "2.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
+        }
+    }
+
+        signingConfigs {
+        getByName("debug") {
+            storeFile = file("alababa_debug.p12")
+            storePassword = "alababa0048"
+            keyAlias = "alababa"
+            keyPassword = "alababa0048"
+            storeType = "PKCS12"
         }
     }
 
