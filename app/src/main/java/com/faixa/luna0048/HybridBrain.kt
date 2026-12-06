@@ -229,6 +229,7 @@ object HybridBrain {
         val hasUrl = !urlMatch.isNullOrBlank()
         val wantsWeb = useSearch && (hasUrl || userPrompt.trim().length > 3)
 
+        val allowWebSearch = shouldSearchWeb(userPrompt)
         val nativeHits = mutableListOf<WebDoc>()
         val pageSnippets = mutableListOf<String>()
         if (wantsWeb) {
@@ -240,13 +241,15 @@ object HybridBrain {
                 }
             }
             val cleanQ = extractSearchKeywords(userPrompt)
-            if (cleanQ.length >= 2) {
+            if (allowWebSearch && cleanQ.length >= 2) {
                 nativeHits.addAll(fetchBingWeb(cleanQ))
                 nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
                 if (nativeHits.isEmpty()) {
                     val shortQ = cleanQ.split(" ").take(2).joinToString(" ")
                     if (shortQ.isNotBlank()) nativeHits.addAll(fetchBingWeb(shortQ))
                 }
+                val relHits = nativeHits.filter { isRelevantWebResult(userPrompt, cleanQ, it.title, it.snippet) }
+                nativeHits.clear(); nativeHits.addAll(relHits)
                 val distinctUrls = nativeHits.map { it.url }.distinct().filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }.take(2)
                 for (u in distinctUrls) {
                     val txt = fetchUrlText(u)
@@ -274,11 +277,11 @@ object HybridBrain {
 
         var lastErr = "Falha desconhecida"
         for (m in candidates) {
-            var res = postGemini(cleanKey, m, sysPrompt, enrichedPrompt, mediaMimeType, mediaBase64, wantsWeb, hasUrl && wantsWeb, uniqueNative)
+            var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
             if (res.isFailure && wantsWeb) {
                 val err = res.exceptionOrNull()?.message ?: ""
                 if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
-                    res = postGemini(cleanKey, m, sysPrompt, enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
+                    res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
                 }
             }
             if (res.isSuccess) return@withContext res
@@ -290,7 +293,7 @@ object HybridBrain {
         if (lastErr.contains("404") || lastErr.contains("no longer available", true) || lastErr.contains("not found", true)) {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
-                val res = postGemini(cleanKey, dm, sysPrompt, enrichedPrompt, mediaMimeType, mediaBase64, wantsWeb, hasUrl && wantsWeb, uniqueNative)
+                val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
                 if (res.isSuccess) return@withContext res
             }
         }
@@ -417,6 +420,37 @@ object HybridBrain {
         } finally {
             conn?.disconnect()
         }
+    }
+
+    private val STRICT_WEB_RULES = """
+        1. GATILHO DE BUSCA: Nunca busque na web para saudacoes, conversa comum, programacao/codigo, duvidas conceituais ou ajustes de sistema. So use web para pedidos explicitos ou eventos recentes/tempo real.
+        2. FILTRO DE RESULTADOS: Ignore completamente manchetes, RSS ou links que nao tenham relacao direta com a pergunta exata do usuario. Nunca cole links avulsos em resposta de codigo ou conversa pessoal.
+        3. ANTI-ALUCINACAO: Se a busca nao trouxer resposta exata e confiavel, diga claramente: "Nao encontrei informacoes confiaveis sobre isso na web agora." Jamais invente fatos, placares ou links.
+    """.trimIndent()
+
+    private fun shouldSearchWeb(raw: String): Boolean {
+        val q = raw.trim().lowercase(Locale.ROOT)
+        if (q.length < 4) return false
+        if (Regex("https?://\\S+").containsMatchIn(q)) return true
+        val blocked = Regex("^(oi|ola|bom dia|boa tarde|boa noite|e ai|eae|blz|beleza|tudo bem|td bem|valeu|obrigado|obg|tmj|ok|show|fechou|legal|mano|faixa|jarvis|javis|alababa|luna|noct)[\\s!?.]*$")
+        if (blocked.matches(q)) return false
+        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config|memoria|lembra|guarda)\\b")
+        val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026)\\b")
+        if (explicit.containsMatchIn(q)) return true
+        if (codeOrSys.containsMatchIn(q)) return false
+        return false
+    }
+
+    private fun isRelevantWebResult(userPrompt: String, cleanQ: String, title: String, snippet: String): Boolean {
+        val norm: (String) -> String = { s ->
+            java.text.Normalizer.normalize(s.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        }
+        val qTokens = norm(cleanQ.ifBlank { userPrompt }).split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.distinct()
+        if (qTokens.isEmpty()) return true
+        val doc = norm("$title $snippet")
+        val matches = qTokens.count { Regex("\\b${Regex.escape(it)}").containsMatchIn(doc) }
+        return matches >= (if (qTokens.size >= 4) 2 else 1)
     }
 
     private fun extractSearchKeywords(raw: String): String {
