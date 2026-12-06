@@ -453,7 +453,7 @@ object HybridBrain {
         val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
         val conn = (URL(u).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6000; readTimeout = 7000
-            setRequestProperty("User-Agent", CHROME_UA)
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
         val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
@@ -480,7 +480,7 @@ object HybridBrain {
     private fun fetchRss(feedUrl: String): List<WebDoc> = runCatching {
         val conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
             connectTimeout = 6000; readTimeout = 7000
-            setRequestProperty("User-Agent", CHROME_UA)
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         }
         val xml = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
         conn.disconnect()
