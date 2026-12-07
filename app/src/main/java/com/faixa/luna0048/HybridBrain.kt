@@ -44,8 +44,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-3.8-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || rawModel.contains("2.0") || rawModel.contains("2.5") || rawModel.contains("3.1") || rawModel.contains("3.5")) "gemini-3.8-flash" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || rawModel.contains("2.0") || rawModel == "gemini-3.8-flash") "gemini-2.5-flash" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
@@ -61,7 +61,7 @@ object HybridBrain {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
             .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -186,8 +186,8 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-3.8-flash" },
-            "Responda em portugues curto: Tudo certo! Alababa 2.2 ligada com busca web real.",
+            model.ifBlank { "gemini-2.5-flash" },
+            "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
             "Teste.",
             useSearch = false
         )
@@ -216,12 +216,14 @@ object HybridBrain {
 
         val pref = preferredModel.trim()
         val candidates = linkedSetOf<String>().apply {
-            if (pref.isNotBlank() && !pref.contains("2.0") && !pref.contains("2.5") && !pref.contains("3.1") && !pref.contains("3.5") && !pref.contains("hydrogen")) {
+            if (pref.isNotBlank() && !pref.contains("2.0")) {
                 add(pref)
             }
+            add("gemini-2.5-flash")
+            add("gemini-2.5-flash-lite")
+            add("gemini-3.1-flash-lite")
+            add("gemini-4-hydrogen")
             add("gemini-3.8-flash")
-            add("gemini-3.8-flash-lite")
-            add("gemini-3.5-flash")
         }
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
@@ -289,7 +291,7 @@ object HybridBrain {
                 return@withContext Result.failure(Exception("Chave recusada pelo Google: $lastErr"))
             }
         }
-        if (lastErr.contains("404") || lastErr.contains("no longer available", true) || lastErr.contains("not found", true)) {
+        if (lastErr.contains("404") || lastErr.contains("503") || lastErr.contains("429") || lastErr.contains("high demand", true) || lastErr.contains("overloaded", true) || lastErr.contains("unavailable", true) || lastErr.contains("no longer available", true) || lastErr.contains("not found", true)) {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
                 val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch && nativeHits.isEmpty()), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
