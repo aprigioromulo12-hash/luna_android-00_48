@@ -435,7 +435,7 @@ fun LibraryDialog(
                                         onClick = { (onRunNow ?: onSendToChat)(item.content) },
                                         colors = ButtonDefaults.buttonColors(containerColor = DlgEmerald, contentColor = Color.Black)
                                     ) {
-                                        Text("⚡ Enviar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text("🧠 Enviar", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }

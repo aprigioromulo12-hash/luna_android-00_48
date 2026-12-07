@@ -12,8 +12,8 @@ android {
         applicationId = "com.faixa.luna0048"
         minSdk = 26
         targetSdk = 35
-        versionCode = 11
-        versionName = "2.6"
+        versionCode = 12
+        versionName = "2.7"
 
         ndk {
             abiFilters += listOf("arm64-v8a")

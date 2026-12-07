@@ -88,7 +88,6 @@ object HybridBrain {
             mode.contains("Buss", true) -> "Mostre o que importa, as opcoes e o caminho mais tranquilo e seguro."
             mode.contains("Cod", true) -> "Entregue codigo limpo, pronto e explicado sem complicacao."
             mode.contains("Estrat", true) -> "Monte um plano em etapas claras e possiveis."
-            mode.contains("Orca", true) -> "Ajude com valores, clareza e educacao profissional."
             else -> "Responda com precisao factual, clareza e sem enrolacao."
         }
         return """
@@ -101,7 +100,7 @@ object HybridBrain {
             - Quando receber resultados de busca/paginas web na mensagem ou via google_search, use essas fontes reais primeiro e responda com base nelas.
             - Se nao houver fonte online disponivel para um dado atual, diga claramente "nao consegui confirmar na web agora" em vez de chutar.
             - Se errar, diga "desculpa, eu errei" e corrija direto.
-            Modo atual: $mode ($modeGuide)$memPart
+            Modo de estudo pessoal e clareza factual: $mode ($modeGuide)$memPart
         """.trimIndent()
     }
 
