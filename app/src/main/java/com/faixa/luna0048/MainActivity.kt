@@ -618,19 +618,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0xFF0A2416).copy(alpha = 0.90f))
-                                    .border(1.dp, Emerald, RoundedCornerShape(10.dp))
-                                    .clickable {
-                                        stopSpeaking()
-                                        currentScreen = "orca"
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            ) {
-                                Text("📄 OrçaFácil", color = Emerald, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
                                     .background(Color.Black.copy(alpha = 0.70f))
                                     .border(1.dp, BorderDim, RoundedCornerShape(10.dp))
                                     .clickable { showUpdaterDialog = true }
@@ -1137,10 +1124,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         stopSpeaking()
                                         currentScreen = "home"
                                     }
-                                    HeaderChip("📄 OrçaFácil", Emerald) {
-                                        stopSpeaking()
-                                        currentScreen = "orca"
-                                    }
                                     OutlinedButton(
                                         onClick = {
                                             scope.launch {
@@ -1309,7 +1292,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("🐦‍🔥 Alababa IA 2.4 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            Text("🐦‍🔥 Alababa IA 2.8 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = if (loadedModel != null) {
                                                     "Modo: $selectedMode • Cérebro: $loadedModel"

@@ -40,134 +40,132 @@ object SelfUpdater {
             .putString("gh_token", token.trim()).apply()
     }
 
-    private fun openUrlFollow(rawUrl: String, ghToken: String = ""): HttpURLConnection {
+    private fun openUrlFollow(rawUrl: String, ghToken: String = "", accept: String = ""): HttpURLConnection {
         var url = rawUrl
         for (hop in 0..5) {
+            val isApi = url.contains("api.github.com")
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 15000
                 readTimeout = 45000
                 setRequestProperty("User-Agent", "AndroidApp-SelfUpdater")
-                if (ghToken.isNotBlank() && url.contains("api.github.com")) {
-                    setRequestProperty("Authorization", "Bearer $ghToken")
-                }
+                if (isApi && ghToken.isNotBlank()) setRequestProperty("Authorization", "Bearer ${ghToken.trim()}")
+                if (isApi && accept.isNotBlank()) setRequestProperty("Accept", accept)
             }
             val code = conn.responseCode
             if (code in 301..308) {
                 val loc = conn.getHeaderField("Location") ?: break
                 conn.disconnect()
                 url = loc
-            } else {
-                return conn
-            }
+            } else return conn
         }
         return (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15000
-            readTimeout = 45000
+            connectTimeout = 15000; readTimeout = 45000
+            setRequestProperty("User-Agent", "AndroidApp-SelfUpdater")
         }
+    }
+
+    private fun discoverModels(cleanGem: String): List<String> {
+        val list = mutableListOf<String>()
+        runCatching {
+            val c = (URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanGem").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8000; readTimeout = 10000
+            }
+            if (c.responseCode in 200..299) {
+                val arr = JSONObject(c.inputStream.bufferedReader().use { it.readText() }).optJSONArray("models")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val m = arr.getJSONObject(i)
+                        val name = m.optString("name").removePrefix("models/")
+                        val methods = m.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
+                        if (methods.contains("generateContent") && name.startsWith("gemini-")
+                            && !name.contains("embedding") && !name.contains("imagen")
+                            && !name.contains("tts") && !name.contains("vision")
+                        ) list.add(name)
+                    }
+                }
+            }
+            c.disconnect()
+        }
+        val pref = listOf("gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite")
+        return (pref.filter { it in list } + list.filter { it !in pref } + pref).distinct()
     }
 
     suspend fun fetchSourceCode(repoSlug: String, srcPath: String, ghToken: String): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val conn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", ghToken)
+            val conn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", ghToken.trim())
             val code = conn.responseCode
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             conn.disconnect()
+            if (code == 404) error("GitHub HTTP 404 (verifique Token GitHub com permissao repo)")
             if (code !in 200..299) error("GitHub HTTP $code")
-            val obj = JSONObject(body)
-            val b64 = obj.getString("content").replace("\n", "")
+            val b64 = JSONObject(body).getString("content").replace("\n", "")
             String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
         }
     }
 
-    suspend fun downloadAndInstallApk(
-        context: Context,
-        repoSlug: String,
-        apkAsset: String
-    ): String = withContext(Dispatchers.IO) {
+    suspend fun downloadAndInstallApk(context: Context, repoSlug: String, apkAsset: String): String = withContext(Dispatchers.IO) {
         if (!context.packageManager.canRequestPackageInstalls()) {
             withContext(Dispatchers.Main) {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                    Uri.parse("package:${context.packageName}")
-                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                context.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             }
-            return@withContext "Ative 'Permitir desta fonte' na tela que abriu e toque em Atualizar de novo."
+            return@withContext "Ative 'Permitir desta fonte' e toque em Atualizar de novo."
         }
-        val ghTok = getGhToken(context)
-        var dlUrl = "https://github.com/$repoSlug/releases/download/latest/$apkAsset"
-        var conn = openUrlFollow(dlUrl, ghTok)
-        if (conn.responseCode !in 200..299 && ghTok.isNotBlank()) {
-            conn.disconnect()
-            val relConn = openUrlFollow("https://api.github.com/repos/$repoSlug/releases/tags/latest", ghTok)
-            if (relConn.responseCode in 200..299) {
-                val assets = JSONObject(relConn.inputStream.bufferedReader().use { it.readText() }).optJSONArray("assets")
-                relConn.disconnect()
-                if (assets != null) {
-                    for (i in 0 until assets.length()) {
-                        val a = assets.getJSONObject(i)
-                        if (a.optString("name") == apkAsset) {
-                            val apiAsset = a.getString("url")
-                            val c2 = (URL(apiAsset).openConnection() as HttpURLConnection).apply {
-                                instanceFollowRedirects = false
-                                connectTimeout = 15000; readTimeout = 45000
-                                setRequestProperty("Authorization", "Bearer $ghTok")
-                                setRequestProperty("Accept", "application/octet-stream")
+        val ghTok = getGhToken(context).trim()
+        var conn: HttpURLConnection? = null
+        if (ghTok.isNotBlank()) {
+            for (ep in listOf("https://api.github.com/repos/$repoSlug/releases/tags/latest", "https://api.github.com/repos/$repoSlug/releases/latest")) {
+                val rc = openUrlFollow(ep, ghTok)
+                if (rc.responseCode in 200..299) {
+                    val assets = JSONObject(rc.inputStream.bufferedReader().use { it.readText() }).optJSONArray("assets")
+                    rc.disconnect()
+                    if (assets != null && assets.length() > 0) {
+                        var u = ""
+                        for (i in 0 until assets.length()) {
+                            val a = assets.getJSONObject(i)
+                            val n = a.optString("name")
+                            if (n == apkAsset || (u.isBlank() && n.endsWith(".apk"))) {
+                                u = a.getString("url")
+                                if (n == apkAsset) break
                             }
-                            if (c2.responseCode in 301..308) {
-                                val loc = c2.getHeaderField("Location")
-                                c2.disconnect()
-                                if (!loc.isNullOrBlank()) conn = openUrlFollow(loc)
-                            } else conn = c2
-                            break
                         }
+                        if (u.isNotBlank()) { conn = openUrlFollow(u, ghTok, "application/octet-stream"); break }
                     }
-                }
-            } else relConn.disconnect()
+                } else rc.disconnect()
+            }
         }
+        if (conn == null) conn = openUrlFollow("https://github.com/$repoSlug/releases/download/latest/$apkAsset", ghTok)
         val code = conn.responseCode
         if (code !in 200..299) {
             conn.disconnect()
-            return@withContext "Ainda sem release compilado ($code). Aguarde o GitHub concluir a build."
+            if (code == 404 && ghTok.isBlank()) return@withContext "Repositorio privado (404): cole seu Token GitHub (ghp_...) na ponte primeiro."
+            return@withContext "Falha ao baixar release ($code)."
         }
-        val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-        val outFile = File(dir, apkAsset)
-        conn.inputStream.use { input ->
-            FileOutputStream(outFile).use { output -> input.copyTo(output) }
-        }
+        val outFile = File(File(context.cacheDir, "updates").apply { mkdirs() }, apkAsset)
+        conn.inputStream.use { inp -> FileOutputStream(outFile).use { out -> inp.copyTo(out) } }
         conn.disconnect()
-        if (!outFile.exists() || outFile.length() < 500_000L) {
-            return@withContext "Download incompleto (${outFile.length()} bytes)."
-        }
+        if (!outFile.exists() || outFile.length() < 500_000L) return@withContext "Download incompleto (${outFile.length()} bytes)."
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
         withContext(Dispatchers.Main) {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
+            context.startActivity(Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(uri, "application/vnd.android.package-archive")
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            })
         }
         "Instalador aberto (${outFile.length() / 1048576} MB). Toque em Atualizar!"
     }
 
-    suspend fun aiEditAndPush(
-        repoSlug: String,
-        srcPath: String,
-        ghToken: String,
-        geminiKey: String,
-        userRequest: String
-    ): String = withContext(Dispatchers.IO) {
-        if (ghToken.isBlank()) return@withContext "Cole seu Token GitHub (ghp_...) abaixo para autorizar o commit."
-        if (geminiKey.isBlank()) return@withContext "Configure sua chave Gemini primeiro."
+    suspend fun aiEditAndPush(repoSlug: String, srcPath: String, ghToken: String, geminiKey: String, userRequest: String): String = withContext(Dispatchers.IO) {
+        val cleanGh = ghToken.trim()
+        val cleanGem = geminiKey.replace(Regex("\\s+"), "")
+        if (cleanGh.isBlank()) return@withContext "Cole seu Token GitHub (ghp_...) abaixo para autorizar o commit."
+        if (cleanGem.isBlank()) return@withContext "Configure sua chave Gemini primeiro."
         if (userRequest.isBlank()) return@withContext "Escreva o que quer atualizar no codigo."
 
-        val getConn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", ghToken)
-        if (getConn.responseCode !in 200..299) {
-            val c = getConn.responseCode; getConn.disconnect()
-            return@withContext "Erro ao ler GitHub ($c)."
-        }
+        val getConn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", cleanGh)
+        val gCode = getConn.responseCode
+        if (gCode !in 200..299) { getConn.disconnect(); return@withContext "Erro ao ler GitHub ($gCode)." }
         val fileJson = JSONObject(getConn.inputStream.bufferedReader().use { it.readText() })
         getConn.disconnect()
         val sha = fileJson.getString("sha")
@@ -178,55 +176,53 @@ object SelfUpdater {
             Responda SOMENTE JSON valido sem markdown: {"search":"trecho exato antigo","replace":"novo trecho","summary":"resumo curto"}
             Pedido: $userRequest
 
-            Codigo atual (trecho):
-            ${oldCode.take(26000)}
+            Codigo atual:
+            ${oldCode.take(60000)}
         """.trimIndent()
 
-        val gUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=$geminiKey"
-        val gConn = (URL(gUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15000
-            readTimeout = 45000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+        var rawOut = ""
+        var lastErr = 0
+        for (model in discoverModels(cleanGem)) {
+            val gConn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanGem").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 45000; doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
+                .put("generationConfig", JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json"))
+            gConn.outputStream.bufferedWriter().use { it.write(body.toString()) }
+            val rc = gConn.responseCode
+            if (rc in 200..299) {
+                rawOut = JSONObject(gConn.inputStream.bufferedReader().use { it.readText() })
+                    .getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
+                    .getJSONArray("parts").getJSONObject(0).getString("text").trim()
+                gConn.disconnect()
+                if (rawOut.isNotBlank()) break
+            } else { lastErr = rc; gConn.disconnect() }
         }
-        val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-            .put("generationConfig", JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json"))
-        gConn.outputStream.bufferedWriter().use { it.write(body.toString()) }
-        if (gConn.responseCode !in 200..299) {
-            val c = gConn.responseCode; gConn.disconnect()
-            return@withContext "Erro Gemini ($c)."
-        }
-        val gResp = JSONObject(gConn.inputStream.bufferedReader().use { it.readText() })
-        gConn.disconnect()
-        val rawOut = gResp.getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").trim()
-        val patch = JSONObject(rawOut.removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
-        val search = patch.getString("search")
-        val replace = patch.getString("replace")
+        if (rawOut.isBlank()) return@withContext "Erro Gemini ($lastErr)."
+
+        val patch = runCatching { JSONObject(rawOut.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }
+            .getOrElse { return@withContext "IA retornou JSON invalido." }
+        val search = patch.optString("search", "")
+        val replace = patch.optString("replace", "")
         val summary = patch.optString("summary", "Auto-update via app")
-        if (search.isBlank() || !oldCode.contains(search)) {
-            return@withContext "IA nao encontrou trecho exato seguro para editar."
-        }
+        if (search.isBlank() || !oldCode.contains(search)) return@withContext "IA nao encontrou trecho exato seguro para editar."
         val newCode = oldCode.replaceFirst(search, replace)
-        val newB64 = Base64.encodeToString(newCode.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+        if (newCode.lines().size < 20 || newCode.length < (oldCode.length * 0.55).toInt()) return@withContext "Bloqueado por seguranca: alteracao reduziria demais o arquivo."
 
         val putConn = (URL("https://api.github.com/repos/$repoSlug/contents/$srcPath").openConnection() as HttpURLConnection).apply {
-            requestMethod = "PUT"
-            connectTimeout = 15000
-            readTimeout = 30000
-            doOutput = true
-            setRequestProperty("Authorization", "Bearer $ghToken")
+            requestMethod = "PUT"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
+            setRequestProperty("User-Agent", "AndroidApp-SelfUpdater")
+            setRequestProperty("Authorization", "Bearer $cleanGh")
             setRequestProperty("Content-Type", "application/json; charset=UTF-8")
         }
-        val putBody = JSONObject()
-            .put("message", "AutoUpdate: $summary")
-            .put("content", newB64)
-            .put("sha", sha)
-        putConn.outputStream.bufferedWriter().use { it.write(putBody.toString()) }
+        putConn.outputStream.bufferedWriter().use {
+            it.write(JSONObject().put("message", "AutoUpdate: $summary").put("content", Base64.encodeToString(newCode.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)).put("sha", sha).toString())
+        }
         val pCode = putConn.responseCode
         putConn.disconnect()
         if (pCode !in 200..299) return@withContext "Falha no push GitHub ($pCode)."
-        "Push enviado ($summary)! Aguarde ~2 min pro GitHub compilar e toque em Baixar e Instalar."
+        "Push enviado ($summary)! Aguarde ~2 min e toque em Baixar e Instalar."
     }
 }
 

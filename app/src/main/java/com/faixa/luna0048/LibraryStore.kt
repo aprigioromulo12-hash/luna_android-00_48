@@ -28,7 +28,13 @@ object LibraryStore {
         LibraryItem("lib_3", "👴 Explicar Bem Simples", "Facil", "Explique isso com palavras bem faceis, letras claras e passos bem curtos para qualquer pessoa entender:"),
         LibraryItem("lib_4", "📖 Ajuda nos Estudos", "Jovens", "Me explique essa materia passo a passo de um jeito leve, com exemplo simples e uma pergunta no final:"),
         LibraryItem("lib_5", "💼 Orcamento e Cliente", "Trabalho", "Escreva uma mensagem educada e profissional para o cliente no WhatsApp ou me ajude a montar este orcamento:"),
-        LibraryItem("lib_6", "🍲 Receita com o que Tem", "Casa", "Crie uma receita gostosa e barata usando apenas estes ingredientes que tenho em casa:")
+        LibraryItem("lib_6", "🍲 Receita com o que Tem", "Casa", "Crie uma receita gostosa e barata usando apenas estes ingredientes que tenho em casa:"),
+        LibraryItem("lib_s1", "🪨 Disciplina e Quebra de Vicio", "Mente Forte", "Me ajude a montar um plano pratico para vencer hoje um habito ruim ou vicio que atrasa minha vida: como cortar o gatilho antes da queda, vencer so as proximas 24 horas e substituir por acoes firmes:"),
+        LibraryItem("lib_s2", "📖 Sabedoria de Proverbios e Salomao", "Sabedoria", "Explique 3 principios praticos de Proverbios e Eclesiastes (autocontrole, escolha de amizades, trabalho constante e guardar a lingua) aplicados a decisoes reais de hoje:"),
+        LibraryItem("lib_s3", "🏛️ Marco Aurelio: Diario de Batalha Interna", "Sabedoria", "Mostre como Marco Aurelio usava o diario Meditacoes para vencer raiva, preguica e vaidade no dia a dia, e como aplicar isso hoje em 3 passos:"),
+        LibraryItem("lib_s4", "⏳ Seneca: O Valor do Tempo", "Mente Forte", "Resuma de forma direta a licao de Seneca sobre parar de adiar mudancas reais e focar energia no que realmente constroi:"),
+        LibraryItem("lib_s5", "🔥 Foco Total e Rotina de Reconstrucao", "Disciplina", "Monte comigo uma rotina simples e realista de manha, trabalho e noite para reorganizar minha mente, energia e foco sem exageros impossiveis:"),
+        LibraryItem("lib_s6", "📜 Historia Real: Alexandria e Qumran", "Historia Antiga", "Compare com fatos documentados como os textos sobreviveram em Qumran (Mar Morto) versus o que se sabe de verdade sobre a Biblioteca de Alexandria:")
     )
 
     fun loadItems(context: Context): List<LibraryItem> {
