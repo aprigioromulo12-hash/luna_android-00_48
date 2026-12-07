@@ -249,7 +249,7 @@ object HybridBrain {
                 }
                 val relHits = nativeHits.filter { isRelevantWebResult(userPrompt, cleanQ, it.title, it.snippet) }
                 nativeHits.clear(); nativeHits.addAll(relHits)
-                val distinctUrls = nativeHits.map { it.url }.distinct().filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }.take(2)
+                val distinctUrls = if (!userPrompt.contains("http")) emptyList() else nativeHits.map { it.url }.distinct().filter { it.startsWith("http") && !it.contains("news.google.com/rss/") }.take(2)
                 for (u in distinctUrls) {
                     val txt = fetchUrlText(u)
                     if (txt.isNotBlank()) pageSnippets.add("[CONTEUDO REAL DE $u]\n${txt.take(1500)}")
@@ -276,7 +276,7 @@ object HybridBrain {
 
         var lastErr = "Falha desconhecida"
         for (m in candidates) {
-            var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
+            var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch && nativeHits.isEmpty()), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
             if (res.isFailure && wantsWeb) {
                 val err = res.exceptionOrNull()?.message ?: ""
                 if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
@@ -292,7 +292,7 @@ object HybridBrain {
         if (lastErr.contains("404") || lastErr.contains("no longer available", true) || lastErr.contains("not found", true)) {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
-                val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
+                val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch && nativeHits.isEmpty()), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
                 if (res.isSuccess) return@withContext res
             }
         }
@@ -335,7 +335,7 @@ object HybridBrain {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
-                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 26000 else 18000
+                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 14000 else 10000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
@@ -363,7 +363,7 @@ object HybridBrain {
                 }
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 1600)
+                    put("maxOutputTokens", if (Regex("\\b(codigo|explica|detalh|completo|estudo|estoic|morto|hammadi)\\b", RegexOption.IGNORE_CASE).containsMatchIn(userPrompt)) 1200 else 480)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
@@ -425,6 +425,7 @@ object HybridBrain {
         1. GATILHO DE BUSCA: Nunca busque na web para saudacoes, conversa comum, programacao/codigo, duvidas conceituais ou ajustes de sistema. So use web para pedidos explicitos ou eventos recentes/tempo real.
         2. FILTRO DE RESULTADOS: Ignore completamente manchetes, RSS ou links que nao tenham relacao direta com a pergunta exata do usuario. Nunca cole links avulsos em resposta de codigo ou conversa pessoal.
         3. ANTI-ALUCINACAO: Se a busca nao trouxer resposta exata e confiavel, diga claramente: "Nao encontrei informacoes confiaveis sobre isso na web agora." Jamais invente fatos, placares ou links.
+        4. OBJETIVIDADE: Responda curto e direto (3 a 6 linhas no maximo). So escreva texto longo se o usuario pedir codigo, estudo ou explicacao detalhada.
     """.trimIndent()
 
     private fun shouldSearchWeb(raw: String): Boolean {
@@ -485,7 +486,7 @@ object HybridBrain {
     private fun fetchBingWeb(query: String): List<WebDoc> = runCatching {
         val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
         val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000; readTimeout = 7000
+            connectTimeout = 3000; readTimeout = 4000
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
@@ -512,7 +513,7 @@ object HybridBrain {
 
     private fun fetchRss(feedUrl: String): List<WebDoc> = runCatching {
         val conn = (URL(feedUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000; readTimeout = 7000
+            connectTimeout = 3000; readTimeout = 4000
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
         }
         val xml = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
@@ -534,8 +535,8 @@ object HybridBrain {
     }.getOrDefault(emptyList())
     private fun fetchUrlText(rawUrl: String): String = runCatching {
         val conn = (URL(rawUrl).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 4500
-            readTimeout = 5500
+            connectTimeout = 3000
+            readTimeout = 4000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Mozilla/5.0")
         }
