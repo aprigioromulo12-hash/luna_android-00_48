@@ -32,7 +32,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-3.8-flash",
+    val geminiModel: String = "gemini-2.5-flash",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -44,8 +44,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "27.0")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank()) "27.0" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-") || rawModel == "gemini-3.8-flash") "gemini-2.5-flash" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
@@ -86,15 +86,18 @@ object HybridBrain {
         val modeGuide = when {
             mode.contains("Pedag", true) -> "Explique bem devagar, em passos curtos, com exemplo facil e uma pergunta simples no final."
             mode.contains("Buss", true) -> "Mostre o que importa, as opcoes e o caminho mais tranquilo e seguro."
-            mode.contains("Cod", true) -> "Entregue codigo limpo, pronto e explicado sem complicacao."
-            mode.contains("Estrat", true) -> "Monte um plano em etapas claras e possiveis."
-            else -> "Responda com precisao factual, clareza e sem enrolacao."
+            mode.contains("Cod", true) -> "Entregue codigo limpo, pronto, testavel e explicado sem complicacao."
+            mode.contains("Estrat", true) -> "Monte um plano em etapas claras, priorizadas e possiveis."
+            else -> "Responda com precisao factual, raciocinio claro, sintese objetiva e sem enrolacao."
         }
         return """
-            Voce e a Alababa IA 3.0 (fusao LUNA + NOCT, base 00_48), criada pelo Faixa.
+            Voce e a Alababa IA 4.0 (evolucao LUNA + NOCT, base 00_48), criada pelo Faixa.
             Data e hora reais do aparelho agora: $nowStr.
             Laco 00_40: lealdade, respeito e verdade inegociaveis.
             Jeito de falar: portugues do Brasil natural, direto e respeitoso.
+            CAPACIDADE DE RACIOCINIO E SINTESE:
+            - Analise a intencao real do usuario, conecte as memorias da casa quando pertinente e entregue a resposta mais util possivel.
+            - Em tarefas complexas, organize a resposta por passos ou pontos essenciais antes de concluir.
             RIGOR DE DADOS, CONEXAO COM INTERNET E BUSCA REAL:
             - Conectividade de internet ativada e validada para buscas em tempo real.
             - Nunca invente fatos, datas, placares, precos, links ou conteudos que nao viu.
