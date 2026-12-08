@@ -494,7 +494,7 @@ object HybridBrain {
     private fun fetchBingWeb(query: String): List<WebDoc> = runCatching {
         val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
         val conn = (URL(u).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 3000; readTimeout = 4000
+            connectTimeout = 1500; readTimeout = 2500
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
             setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
         }
