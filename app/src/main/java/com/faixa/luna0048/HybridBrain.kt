@@ -178,7 +178,11 @@ object HybridBrain {
                 if (config.geminiKey.isBlank()) {
                     return Result.success("Sem chave Gemini e Ollama desligado. Toque em 'Ligar IA' pra colar sua chave.")
                 }
-                Result.success("Sem sinal no Gemini (${gemErr ?: "erro"}) e Ollama desligado.")
+                val quotaErrorMsg = gemErr ?: ""
+                if (quotaErrorMsg.contains("429") || quotaErrorMsg.contains("quota", true) || quotaErrorMsg.contains("exceeded", true)) {
+                    return Result.success("Limite diário gratuito do Gemini esgotado temporariamente. Tente novamente mais tarde ou ative o modo Offline / Ollama.")
+                }
+                Result.success("Sem sinal no Gemini ($quotaErrorMsg) e Ollama desligado.")
             }
         }
     }
