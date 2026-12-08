@@ -367,7 +367,7 @@ object HybridBrain {
                 }
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", 4096)
+                    put("maxOutputTokens", 5000)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
