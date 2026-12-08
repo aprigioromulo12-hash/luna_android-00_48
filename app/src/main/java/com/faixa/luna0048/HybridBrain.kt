@@ -44,8 +44,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || rawModel.contains("2.0") || rawModel == "gemini-3.8-flash") "gemini-2.5-flash" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-3.8-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || rawModel.contains("2.0")) "gemini-3.8-flash" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
