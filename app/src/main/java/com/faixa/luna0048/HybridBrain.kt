@@ -367,7 +367,7 @@ object HybridBrain {
                 }
                 put("generationConfig", JSONObject().apply {
                     put("temperature", 0.2)
-                    put("maxOutputTokens", if (Regex("\\b(codigo|explica|detalh|completo|estudo|estoic|morto|hammadi)\\b", RegexOption.IGNORE_CASE).containsMatchIn(userPrompt)) 1200 else 480)
+                    put("maxOutputTokens", 4096)
                 })
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload.toString()) }
