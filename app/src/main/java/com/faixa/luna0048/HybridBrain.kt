@@ -91,7 +91,7 @@ object HybridBrain {
             else -> "Responda com precisao factual, clareza e sem enrolacao."
         }
         return """
-            Voce e a Alababa IA 2.2 (fusao LUNA + NOCT, base 00_48), criada pelo Faixa.
+            Voce e a Alababa IA 3.0 (fusao LUNA + NOCT, base 00_48), criada pelo Faixa.
             Data e hora reais do aparelho agora: $nowStr.
             Laco 00_40: lealdade, respeito e verdade inegociaveis.
             Jeito de falar: portugues do Brasil natural, direto e respeitoso.
