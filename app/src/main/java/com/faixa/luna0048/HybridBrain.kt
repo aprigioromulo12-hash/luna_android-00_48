@@ -446,7 +446,7 @@ object HybridBrain {
         val blocked = Regex("^(oi|ola|bom dia|boa tarde|boa noite|e ai|eae|blz|beleza|tudo bem|td bem|valeu|obrigado|obg|tmj|ok|show|fechou|legal|mano|faixa|jarvis|javis|alababa|luna|noct)[\\s!?.]*$")
         if (blocked.matches(q)) return false
         val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config|memoria|lembra|guarda)\\b")
-        val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026)\\b")
+        val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026|cripto|acoes|day trade|dropshipping|afiliados|venda|servicos|automacao|ia)\\b")
         if (explicit.containsMatchIn(q)) return true
         if (codeOrSys.containsMatchIn(q)) return false
         return false
