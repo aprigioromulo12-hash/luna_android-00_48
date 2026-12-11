@@ -45,7 +45,7 @@ object HybridBrain {
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-") || rawModel == "gemini-3.8-flash") "gemini-2.5-flash" else rawModel
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-4-hydrogen" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
@@ -228,11 +228,9 @@ object HybridBrain {
             if (pref.isNotBlank() && !pref.contains("2.0")) {
                 add(pref)
             }
-            add("gemini-2.5-flash")
-            add("gemini-2.5-flash-lite")
-            add("gemini-3.1-flash-lite")
             add("gemini-4-hydrogen")
-            add("gemini-3.8-flash")
+            add("gemini-3.5-flash-lite")
+            add("gemini-2.5-flash")
         }
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
