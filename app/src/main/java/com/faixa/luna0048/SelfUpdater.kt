@@ -34,11 +34,11 @@ object SelfUpdater {
     private const val PREFS = "self_updater_prefs"
 
     fun getGhToken(ctx: Context): String =
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("gh_token", "") ?: ""
+        (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("gh_token", "") ?: "").replace(Regex("\\s+"), "")
 
     fun saveGhToken(ctx: Context, token: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("gh_token", token.trim()).apply()
+            .putString("gh_token", token.replace(Regex("\\s+"), "")).apply()
     }
 
     private fun openUrlFollow(rawUrl: String, ghToken: String = "", accept: String = ""): HttpURLConnection {
@@ -88,7 +88,7 @@ object SelfUpdater {
             }
             c.disconnect()
         }
-        val pref = listOf("gemini-2.5-flash", "gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite")
+        val pref = listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.1-flash-lite")
         return (pref.filter { it in list } + list.filter { it !in pref } + pref).distinct()
     }
 
@@ -99,7 +99,8 @@ object SelfUpdater {
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
             conn.disconnect()
-            if (code == 404) error("GitHub HTTP 404 (verifique Token GitHub com permissao repo)")
+            if (code == 404) error("GitHub 404: token sem acesso a este repositorio privado ou arquivo nao encontrado")
+            if (code == 401 || code == 403) error("GitHub $code: token invalido, vencido ou sem permissao Contents")
             if (code !in 200..299) error("GitHub HTTP $code")
             val b64 = JSONObject(body).getString("content").replace("\n", "")
             String(Base64.decode(b64, Base64.DEFAULT), Charsets.UTF_8)
@@ -114,34 +115,44 @@ object SelfUpdater {
             return@withContext "Ative 'Permitir desta fonte' e toque em Atualizar de novo."
         }
         val ghTok = getGhToken(context).trim()
+        if (ghTok.isBlank()) {
+            return@withContext "Repositorio privado: cole o Token GitHub na ponte primeiro."
+        }
         var conn: HttpURLConnection? = null
-        if (ghTok.isNotBlank()) {
-            for (ep in listOf("https://api.github.com/repos/$repoSlug/releases/tags/latest", "https://api.github.com/repos/$repoSlug/releases/latest")) {
-                val rc = openUrlFollow(ep, ghTok)
-                if (rc.responseCode in 200..299) {
-                    val assets = JSONObject(rc.inputStream.bufferedReader().use { it.readText() }).optJSONArray("assets")
-                    rc.disconnect()
-                    if (assets != null && assets.length() > 0) {
-                        var u = ""
-                        for (i in 0 until assets.length()) {
-                            val a = assets.getJSONObject(i)
-                            val n = a.optString("name")
-                            if (n == apkAsset || (u.isBlank() && n.endsWith(".apk"))) {
-                                u = a.getString("url")
-                                if (n == apkAsset) break
-                            }
+        var lastCode = 0
+        for (ep in listOf("https://api.github.com/repos/$repoSlug/releases/tags/latest", "https://api.github.com/repos/$repoSlug/releases/latest")) {
+            val rc = openUrlFollow(ep, ghTok)
+            lastCode = rc.responseCode
+            if (lastCode in 200..299) {
+                val assets = JSONObject(rc.inputStream.bufferedReader().use { it.readText() }).optJSONArray("assets")
+                rc.disconnect()
+                if (assets != null && assets.length() > 0) {
+                    var u = ""
+                    for (i in 0 until assets.length()) {
+                        val a = assets.getJSONObject(i)
+                        val n = a.optString("name")
+                        if (n == apkAsset || (u.isBlank() && n.endsWith(".apk"))) {
+                            u = a.getString("url")
+                            if (n == apkAsset) break
                         }
-                        if (u.isNotBlank()) { conn = openUrlFollow(u, ghTok, "application/octet-stream"); break }
                     }
-                } else rc.disconnect()
+                    if (u.isNotBlank()) { conn = openUrlFollow(u, ghTok, "application/octet-stream"); break }
+                    return@withContext "Release latest existe, mas sem o arquivo $apkAsset."
+                }
+                return@withContext "Release latest existe, mas esta sem APK anexado."
+            } else rc.disconnect()
+        }
+        if (conn == null) {
+            return@withContext when (lastCode) {
+                401, 403 -> "GitHub $lastCode: token invalido, vencido ou sem permissao Contents neste repositorio."
+                404 -> "GitHub 404: Release latest nao encontrada para este token/repositorio."
+                else -> "Falha ao consultar a Release no GitHub ($lastCode)."
             }
         }
-        if (conn == null) conn = openUrlFollow("https://github.com/$repoSlug/releases/download/latest/$apkAsset", ghTok)
         val code = conn.responseCode
         if (code !in 200..299) {
             conn.disconnect()
-            if (code == 404 && ghTok.isBlank()) return@withContext "Repositorio privado (404): cole seu Token GitHub (ghp_...) na ponte primeiro."
-            return@withContext "Falha ao baixar release ($code)."
+            return@withContext "Falha ao baixar o APK da Release ($code)."
         }
         val outFile = File(File(context.cacheDir, "updates").apply { mkdirs() }, apkAsset)
         if (outFile.exists()) outFile.delete()
@@ -167,7 +178,7 @@ object SelfUpdater {
 
         val getConn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", cleanGh)
         val gCode = getConn.responseCode
-        if (gCode !in 200..299) { getConn.disconnect(); return@withContext "Erro ao ler GitHub ($gCode)." }
+        if (gCode !in 200..299) { getConn.disconnect(); return@withContext if (gCode == 404) "Erro ao ler GitHub (404): token sem acesso a este repositorio privado." else if (gCode == 401 || gCode == 403) "Erro ao ler GitHub ($gCode): token invalido, vencido ou sem permissao Contents." else "Erro ao ler GitHub ($gCode)." }
         val fileJson = JSONObject(getConn.inputStream.bufferedReader().use { it.readText() })
         getConn.disconnect()
         val sha = fileJson.getString("sha")
@@ -223,7 +234,7 @@ object SelfUpdater {
         }
         val pCode = putConn.responseCode
         putConn.disconnect()
-        if (pCode !in 200..299) return@withContext "Falha no push GitHub ($pCode)."
+        if (pCode !in 200..299) return@withContext if (pCode == 401 || pCode == 403 || pCode == 404) "Falha no push GitHub ($pCode): token sem permissao Contents de escrita neste repositorio." else "Falha no push GitHub ($pCode)."
         "Push enviado ($summary)! Aguarde ~2 min e toque em Baixar e Instalar."
     }
 }
@@ -344,7 +355,7 @@ fun SelfUpdateDialog(
                         ghToken = it
                         SelfUpdater.saveGhToken(context, it)
                     },
-                    label = { Text("Token GitHub (opcional p/ editar codigo)", fontSize = 11.sp) },
+                    label = { Text("Token GitHub (obrigatorio: repo privado)", fontSize = 11.sp) },
                     visualTransformation = PasswordVisualTransformation(),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
