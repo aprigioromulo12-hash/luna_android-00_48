@@ -1285,7 +1285,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("🐦‍🔥 Alababa IA 3.1 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            Text("🐦‍🔥 Alababa IA 3.2 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = if (loadedModel != null) {
                                                     "Modo: $selectedMode • Cérebro: $loadedModel"

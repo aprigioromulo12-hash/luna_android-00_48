@@ -229,6 +229,7 @@ object HybridBrain {
                 add(pref)
             }
             add("gemini-4-hydrogen")
+                            add("gemini-3.8-flash")
             add("gemini-3.5-flash-lite")
             add("gemini-2.5-flash")
         }
@@ -251,7 +252,7 @@ object HybridBrain {
             val cleanQ = extractSearchKeywords(userPrompt)
             if (allowWebSearch && cleanQ.length >= 2) {
                 nativeHits.addAll(fetchBingWeb(cleanQ))
-                nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
+                nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ + " when:7d", "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
                 if (nativeHits.isEmpty()) {
                     val shortQ = cleanQ.split(" ").take(2).joinToString(" ")
                     if (shortQ.isNotBlank()) nativeHits.addAll(fetchBingWeb(shortQ))
@@ -271,7 +272,7 @@ object HybridBrain {
             userPrompt
         } else if (uniqueNative.isNotEmpty() || pageSnippets.isNotEmpty()) {
             buildString {
-                append(userPrompt).append("\n\n[DADOS WEB COLETADOS AGORA EM TEMPO REAL]\n")
+                append(userPrompt).append("\n\n[DADOS WEB COLETADOS - confira a data de cada fonte]\n")
                 uniqueNative.forEach { h ->
                     append("- ").append(h.title).append(" (").append(h.url).append(")")
                     if (h.snippet.isNotBlank()) append(": ").append(h.snippet)
@@ -285,7 +286,7 @@ object HybridBrain {
 
         var lastErr = "Falha desconhecida"
         for (m in candidates) {
-            var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch && nativeHits.isEmpty()), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
+            var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
             if (res.isFailure && wantsWeb) {
                 val err = res.exceptionOrNull()?.message ?: ""
                 if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
@@ -301,7 +302,7 @@ object HybridBrain {
         if (lastErr.contains("404") || lastErr.contains("503") || lastErr.contains("429") || lastErr.contains("high demand", true) || lastErr.contains("overloaded", true) || lastErr.contains("unavailable", true) || lastErr.contains("no longer available", true) || lastErr.contains("not found", true)) {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
-                val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch && nativeHits.isEmpty()), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
+                val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
                 if (res.isSuccess) return@withContext res
             }
         }
@@ -344,7 +345,7 @@ object HybridBrain {
             conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 10000
-                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 14000 else 10000
+                readTimeout = if (!mediaBase64.isNullOrBlank()) 45000 else if (useSearch) 30000 else 10000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
             }
