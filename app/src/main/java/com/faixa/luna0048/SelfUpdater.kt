@@ -88,8 +88,8 @@ object SelfUpdater {
             }
             c.disconnect()
         }
-        val pref = listOf("gemini-3.8-flash", "gemini-4-hydrogen", "gemini-2.5-flash", "gemini-3.5-flash-lite")
-        return (pref.filter { it in list } + list.filter { it !in pref } + pref).distinct()
+        val pref = listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash")
+        return pref.filter { it in list }.ifEmpty { pref }
     }
 
     suspend fun fetchSourceCode(repoSlug: String, srcPath: String, ghToken: String): Result<String> = withContext(Dispatchers.IO) {

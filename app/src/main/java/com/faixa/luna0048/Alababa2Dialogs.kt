@@ -55,7 +55,7 @@ fun HybridEnginePanel(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "❤️ Alababa IA 3.3 — Familia",
+            text = "❤️ Alababa IA 3.4 — Familia",
             color = DlgGold,
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp

@@ -225,12 +225,12 @@ object HybridBrain {
 
         val pref = preferredModel.trim()
         val candidates = linkedSetOf<String>().apply {
-            if (pref.isNotBlank() && !pref.contains("2.0")) {
+            if (useSearch) add("gemini-3.8-flash")
+            if (pref in listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash")) {
                 add(pref)
             }
-            add("gemini-4-hydrogen")
-                            add("gemini-3.8-flash")
-            add("gemini-3.5-flash-lite")
+            add("gemini-3.8-flash")
+            add("gemini-3.1-flash-lite")
             add("gemini-2.5-flash")
         }
 
@@ -287,7 +287,7 @@ object HybridBrain {
         var lastErr = "Falha desconhecida"
         for (m in candidates) {
             var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
-            if (res.isFailure && wantsWeb) {
+            if (res.isFailure && wantsWeb && m == candidates.last()) {
                 val err = res.exceptionOrNull()?.message ?: ""
                 if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
                     res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
@@ -321,7 +321,7 @@ object HybridBrain {
             val o = arr.getJSONObject(i)
             val name = o.optString("name", "").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-            if (name.contains("flash", true) && methods.contains("generateContent")) out.add(name)
+            if (name in listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash") && methods.contains("generateContent")) out.add(name)
         }
         out.sortedDescending()
     }.getOrDefault(emptyList())
@@ -436,6 +436,7 @@ object HybridBrain {
         2. FILTRO DE RESULTADOS: Ignore completamente manchetes, RSS ou links que nao tenham relacao direta com a pergunta exata do usuario. Nunca cole links avulsos em resposta de codigo ou conversa pessoal.
         3. ANTI-ALUCINACAO: Se a busca nao trouxer resposta exata e confiavel, diga claramente: "Nao encontrei informacoes confiaveis sobre isso na web agora." Jamais invente fatos, placares ou links.
         4. OBJETIVIDADE: Responda curto e direto (3 a 6 linhas no maximo). So escreva texto longo se o usuario pedir codigo, estudo ou explicacao detalhada.
+        5. CHAIN-OF-THOUGHT NOCT: Antes de responder, pense em etapas por dentro: 1) entenda o pedido exato; 2) separe fato provado, fonte e chute; 3) confira data e relevancia; 4) so entao responda. Nao mostre o raciocinio interno bruto; mostre so a conclusao clara, a prova e as fontes.
     """.trimIndent()
 
     private fun shouldSearchWeb(raw: String): Boolean {
