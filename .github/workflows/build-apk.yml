@@ -31,12 +31,8 @@ jobs:
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           cp "$APK" alababa_latest.apk
           BUILD_INFO="Auto build do commit $GITHUB_SHA em $(date -u '+%d/%m/%Y %H:%M UTC')"
-          if gh release view latest >/dev/null 2>&1; then
-            gh release upload latest alababa_latest.apk --clobber
-            gh release edit latest --title "Latest APK - $(date -u '+%d/%m/%Y %H:%M UTC')" --notes "$BUILD_INFO"
-          else
-            gh release create latest alababa_latest.apk --title "Latest APK - $(date -u '+%d/%m/%Y %H:%M UTC')" --notes "$BUILD_INFO"
-          fi
+          gh release delete latest --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create latest alababa_latest.apk --target "$GITHUB_SHA" --title "Latest APK - $(date -u '+%d/%m/%Y %H:%M UTC')" --notes "$BUILD_INFO"
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
