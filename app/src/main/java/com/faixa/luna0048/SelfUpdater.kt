@@ -120,6 +120,7 @@ object SelfUpdater {
         }
         var conn: HttpURLConnection? = null
         var lastCode = 0
+        var assetDate = ""
         for (ep in listOf("https://api.github.com/repos/$repoSlug/releases/tags/latest", "https://api.github.com/repos/$repoSlug/releases/latest")) {
             val rc = openUrlFollow(ep, ghTok)
             lastCode = rc.responseCode
@@ -133,6 +134,7 @@ object SelfUpdater {
                         val n = a.optString("name")
                         if (n == apkAsset || (u.isBlank() && n.endsWith(".apk"))) {
                             u = a.getString("url")
+                            assetDate = a.optString("updated_at")
                             if (n == apkAsset) break
                         }
                     }
@@ -166,7 +168,7 @@ object SelfUpdater {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             })
         }
-        "Instalador aberto (${outFile.length() / 1048576} MB). Toque em Atualizar!"
+        "Instalador aberto (${outFile.length() / 1048576} MB, APK de $assetDate). Toque em Atualizar!"
     }
 
     suspend fun aiEditAndPush(repoSlug: String, srcPath: String, ghToken: String, geminiKey: String, userRequest: String): String = withContext(Dispatchers.IO) {
