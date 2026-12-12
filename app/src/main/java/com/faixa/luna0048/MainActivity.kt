@@ -1125,15 +1125,8 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         currentScreen = "home"
                                     }
                                     OutlinedButton(
-                                        onClick = {
-                                            scope.launch {
-                                                LunaEngine.unloadModel()
-                                                loadedModel = null
-                                                Toast.makeText(context, "RAM liberada", Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        enabled = loadedModel != null && !isThinking,
-                                        border = BorderStroke(1.dp, if (loadedModel != null) NeonRose else BorderDim),
+                                        onClick = { currentScreen = "orca" },
+                                        border = BorderStroke(1.dp, Emerald),
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                         modifier = Modifier.height(34.dp)
