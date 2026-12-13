@@ -32,7 +32,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-2.5-flash",
+    val geminiModel: String = "gemini-3.8-flash",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -44,7 +44,7 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
+        val rawModel = p.getString("gemini_model", "gemini-3.8-flash")?.trim().orEmpty()
         val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.8-flash" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
@@ -61,7 +61,7 @@ object HybridBrain {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
             .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -146,14 +146,14 @@ object HybridBrain {
 
             EngineMode.OLLAMA -> {
                 if (hasMedia) return Result.success("Para analisar foto ou video, selecione o modo Auto/Gemini com sua chave do Google.")
-                val r = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, cleanPrompt)
+                val r = callOllama(config.ollamaUrl, config.ollamaModel, sysPrompt, withWebCtx(cleanPrompt))
                 if (r.isSuccess) r else Result.success("Ollama nao respondeu em ${config.ollamaUrl}: ${r.exceptionOrNull()?.message}")
             }
 
             EngineMode.OFFLINE -> {
                 if (hasMedia) return Result.success("O modo offline so responde texto. Para ver foto ou video, ative o Gemini la em cima.")
                 if (LunaEngine.isModelLoaded()) {
-                    offlineFallback()
+                    localWithWeb(context, userPrompt, mode, memoriesText, offlineFallback)
                 } else {
                     Result.success("Nenhum modelo sem internet foi baixado ainda.")
                 }
@@ -176,7 +176,7 @@ object HybridBrain {
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
                 if (ol.isSuccess) return ol
                 if (LunaEngine.isModelLoaded()) {
-                    return offlineFallback()
+                    return localWithWeb(context, userPrompt, mode, memoriesText, offlineFallback)
                 }
                 if (config.geminiKey.isBlank()) {
                     return Result.success("Sem chave Gemini e Ollama desligado. Toque em 'Ligar IA' pra colar sua chave.")
@@ -190,12 +190,56 @@ object HybridBrain {
         }
     }
 
+    // Busca na web ANTES da IA local (Offline/Ollama)
+    suspend fun webContext(userPrompt: String): String = withContext(Dispatchers.IO) {
+        val cur = userPrompt.substringAfterLast("[MENSAGEM ATUAL]", userPrompt)
+        val q = cur.replace(Regex("https?://\\S+"), "").trim().take(120)
+        if (q.length < 3) return@withContext ""
+        val hits = mutableListOf<WebDoc>()
+        hits.addAll(fetchDuckDuckGo(q))
+        if (hits.size < 4) hits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(q, "UTF-8")}&format=rss"))
+        if (hits.size < 5) hits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(q, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
+        val uniq = hits.distinctBy { it.url }.filter { it.url.startsWith("http") }.take(4)
+        if (uniq.isEmpty()) return@withContext ""
+        val sb = StringBuilder("[DADOS WEB COLETADOS AGORA - use estas fontes e cite o link]\n")
+        uniq.forEach { d ->
+            sb.append("- ").append(d.title).append(" (").append(d.url).append(")")
+            if (d.snippet.isNotBlank()) sb.append(": ").append(d.snippet.take(200))
+            sb.append("\n")
+        }
+        val page = fetchUrlText(uniq.first().url)
+        if (page.isNotBlank()) sb.append("\n[CONTEUDO DE ").append(uniq.first().url).append("]\n").append(page.take(800))
+        sb.toString().take(1800)
+    }
+
+    private suspend fun withWebCtx(p: String): String {
+        val w = webContext(p)
+        return if (w.isBlank()) p else p + "\n\n" + w
+    }
+
+    private suspend fun localWithWeb(
+        context: Context,
+        userPrompt: String,
+        mode: String,
+        memoriesText: String,
+        offlineFallback: suspend () -> Result<String>
+    ): Result<String> {
+        val web = if (FaixaVault.isInternetAvailable(context)) webContext(userPrompt) else ""
+        if (web.isBlank()) return offlineFallback()
+        return LunaEngine.generateReply(
+            userMessage = userPrompt + "\n\n" + web,
+            mode = mode,
+            recentHistory = emptyList(),
+            memories = memoriesText.split(" | ").filter { it.isNotBlank() }
+        ).map { "\uD83E\uDD16 [IA Local + \uD83C\uDF10 Busca Web]\n\n$it" }
+    }
+
     suspend fun testGemini(key: String, model: String): Result<String> {
         val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-2.5-flash" },
+            model.ifBlank { "gemini-3.8-flash" },
             "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
             "Teste.",
             useSearch = false
@@ -224,15 +268,7 @@ object HybridBrain {
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
         val pref = preferredModel.trim()
-        val candidates = linkedSetOf<String>().apply {
-            if (useSearch) add("gemini-3.8-flash")
-            if (pref in listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash")) {
-                add(pref)
-            }
-            add("gemini-3.8-flash")
-            add("gemini-3.1-flash-lite")
-            add("gemini-2.5-flash")
-        }
+        val candidates = listOf("gemini-3.8-flash")
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
         val hasUrl = !urlMatch.isNullOrBlank()
@@ -289,7 +325,7 @@ object HybridBrain {
             var res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
             if (res.isFailure && wantsWeb && m == candidates.last()) {
                 val err = res.exceptionOrNull()?.message ?: ""
-                if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true) && !err.contains("404")) {
+                if (!err.contains("401") && !err.contains("403") && !err.contains("API key", true)) {
                     res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
                 }
             }
@@ -321,7 +357,7 @@ object HybridBrain {
             val o = arr.getJSONObject(i)
             val name = o.optString("name", "").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-            if (name in listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash") && methods.contains("generateContent")) out.add(name)
+            if (name in listOf("gemini-3.8-flash") && methods.contains("generateContent")) out.add(name)
         }
         out.sortedDescending()
     }.getOrDefault(emptyList())
@@ -384,7 +420,7 @@ object HybridBrain {
                 val msg = runCatching {
                     JSONObject(body).getJSONObject("error").getString("message")
                 }.getOrDefault("Erro $code")
-                return Result.failure(Exception("($code) $msg"))
+                return Result.failure(Exception("($code) [$model] $msg"))
             }
             val root = JSONObject(body)
             val cand = root.getJSONArray("candidates").getJSONObject(0)
