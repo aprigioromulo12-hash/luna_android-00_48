@@ -26,21 +26,6 @@ jobs:
           gradle-version: '8.14'
       - name: Accept Android SDK Licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
-      - name: Configure stable signing key
-        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
-        env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.ANDROID_SIGNING_KEYSTORE_BASE64 }}
-          SIGNING_PASSWORD: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
-        run: |
-          if [ -z "$SIGNING_KEYSTORE_BASE64" ] || [ -z "$SIGNING_PASSWORD" ]; then
-            echo "Configure ANDROID_SIGNING_KEYSTORE_BASE64 and ANDROID_SIGNING_PASSWORD in repository Actions secrets." >&2
-            exit 1
-          fi
-          keystore="$RUNNER_TEMP/alababa-signing.p12"
-          printf '%s' "$SIGNING_KEYSTORE_BASE64" | base64 --decode > "$keystore"
-          chmod 600 "$keystore"
-          printf 'ANDROID_SIGNING_STORE_PATH=%s\n' "$keystore" >> "$GITHUB_ENV"
-          printf 'ANDROID_SIGNING_PASSWORD=%s\n' "$SIGNING_PASSWORD" >> "$GITHUB_ENV"
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon
       - name: Upload APK Artifact
