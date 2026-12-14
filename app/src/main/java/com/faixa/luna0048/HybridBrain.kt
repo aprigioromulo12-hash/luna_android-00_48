@@ -32,7 +32,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-3.8-flash",
+    val geminiModel: String = "gemini-3.5-flash-lite",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -44,8 +44,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-3.8-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.8-flash" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-3.5-flash-lite")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.5-flash-lite" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
@@ -61,9 +61,15 @@ object HybridBrain {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
             .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.5-flash-lite" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
+            .apply()
+    }
+
+    private fun saveGeminiModel(context: Context, model: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("gemini_model", model)
             .apply()
     }
 
@@ -133,13 +139,19 @@ object HybridBrain {
         }
         val hasMedia = !mediaMimeType.isNullOrBlank() && !mediaBase64.isNullOrBlank()
         if (cleanPrompt.isBlank() && !hasMedia) return Result.success("Pode falar, mandar foto/video ou escrever sua pergunta.")
+        val activeGeminiModel = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("gemini_model", config.geminiModel)?.takeIf { it.isNotBlank() } ?: config.geminiModel
 
         return when (config.mode) {
             EngineMode.GEMINI -> {
                 if (config.geminiKey.isBlank()) {
                     Result.success("Para conversar, pesquisar ou ver foto/video, toque em 'Ligar IA' la em cima e cole sua chave do Google.")
                 } else {
-                    val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
+                    val r = callGeminiWithFallback(
+                        config.geminiKey, activeGeminiModel, sysPrompt, cleanPrompt,
+                        mediaMimeType, mediaBase64,
+                        onModelSelected = { saveGeminiModel(context, it) }
+                    )
                     if (r.isSuccess) r else Result.success("Nao consegui falar com o Gemini agora: ${r.exceptionOrNull()?.message}")
                 }
             }
@@ -162,7 +174,11 @@ object HybridBrain {
             EngineMode.AUTO -> {
                 var gemErr: String? = null
                 if (config.geminiKey.isNotBlank()) {
-                    val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
+                    val gem = callGeminiWithFallback(
+                        config.geminiKey, activeGeminiModel, sysPrompt, cleanPrompt,
+                        mediaMimeType, mediaBase64,
+                        onModelSelected = { saveGeminiModel(context, it) }
+                    )
                     if (gem.isSuccess) return gem
                     gemErr = gem.exceptionOrNull()?.message
                 }
@@ -239,7 +255,7 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-3.8-flash" },
+            model.ifBlank { "gemini-3.5-flash-lite" },
             "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
             "Teste.",
             useSearch = false
@@ -262,13 +278,14 @@ object HybridBrain {
         userPrompt: String,
         mediaMimeType: String? = null,
         mediaBase64: String? = null,
-        useSearch: Boolean = true
+        useSearch: Boolean = true,
+        onModelSelected: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
-        val pref = preferredModel.trim()
-        val candidates = listOf("gemini-3.8-flash")
+        val pref = preferredModel.trim().ifBlank { "gemini-3.5-flash-lite" }
+        val candidates = listOf(pref)
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
         val hasUrl = !urlMatch.isNullOrBlank()
@@ -329,7 +346,10 @@ object HybridBrain {
                     res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
                 }
             }
-            if (res.isSuccess) return@withContext res
+            if (res.isSuccess) {
+                if (m != pref) onModelSelected(m)
+                return@withContext res
+            }
             lastErr = res.exceptionOrNull()?.message ?: lastErr
             if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID") || lastErr.contains("API key not valid", true)) {
                 return@withContext Result.failure(Exception("Chave recusada pelo Google: $lastErr"))
@@ -339,7 +359,10 @@ object HybridBrain {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
                 val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
-                if (res.isSuccess) return@withContext res
+                if (res.isSuccess) {
+                    onModelSelected(dm)
+                    return@withContext res
+                }
             }
         }
         Result.failure(Exception(lastErr))
@@ -357,7 +380,9 @@ object HybridBrain {
             val o = arr.getJSONObject(i)
             val name = o.optString("name", "").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-            if (name in listOf("gemini-3.8-flash") && methods.contains("generateContent")) out.add(name)
+            if (name.startsWith("gemini-") && name.contains("flash", ignoreCase = true)
+                && methods.contains("generateContent")
+            ) out.add(name)
         }
         out.sortedDescending()
     }.getOrDefault(emptyList())
@@ -481,11 +506,12 @@ object HybridBrain {
         if (Regex("https?://\\S+").containsMatchIn(q)) return true
         val blocked = Regex("^(oi|ola|bom dia|boa tarde|boa noite|e ai|eae|blz|beleza|tudo bem|td bem|valeu|obrigado|obg|tmj|ok|show|fechou|legal|mano|faixa|jarvis|javis|alababa|luna|noct)[\\s!?.]*$")
         if (blocked.matches(q)) return false
-        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config|memoria|lembra|guarda)\\b")
+        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config)\\b")
         val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026|cripto|acoes|day trade|dropshipping|afiliados|venda|servicos|automacao|ia)\\b")
         if (explicit.containsMatchIn(q)) return true
-        if (codeOrSys.containsMatchIn(q)) return false
-        return false
+        if (Regex("\\b(memoria|lembra|guarda)\\b").containsMatchIn(q)) return false
+        if (codeOrSys.containsMatchIn(q)) return true
+        return q.contains("?") || Regex("\\b(como|qual|quais|quem|quando|onde|porque|por que|quanto|explique|compare|recomende|ensine)\\b").containsMatchIn(q)
     }
 
     private fun isRelevantWebResult(userPrompt: String, cleanQ: String, title: String, snippet: String): Boolean {
