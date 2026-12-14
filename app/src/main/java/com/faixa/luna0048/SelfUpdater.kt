@@ -20,6 +20,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,14 +33,41 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object SelfUpdater {
-    private const val PREFS = "self_updater_prefs"
+    private const val PREFS = "self_updater_secure_prefs"
+    private const val LEGACY_PREFS = "self_updater_prefs"
 
-    fun getGhToken(ctx: Context): String =
-        (ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("gh_token", "") ?: "").replace(Regex("\\s+"), "")
+    private fun securePrefs(ctx: Context) = run {
+        val masterKey = MasterKey.Builder(ctx)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            ctx,
+            PREFS,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
+
+    fun getGhToken(ctx: Context): String {
+        val secure = securePrefs(ctx)
+        val token = secure.getString("gh_token", "").orEmpty()
+        if (token.isNotBlank()) return token.replace(Regex("\\s+"), "")
+
+        val legacy = ctx.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        val legacyToken = legacy.getString("gh_token", "").orEmpty()
+        if (legacyToken.isNotBlank()) {
+            secure.edit().putString("gh_token", legacyToken.replace(Regex("\\s+"), "")).apply()
+            legacy.edit().remove("gh_token").apply()
+        }
+        return legacyToken.replace(Regex("\\s+"), "")
+    }
 
     fun saveGhToken(ctx: Context, token: String) {
-        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        securePrefs(ctx).edit()
             .putString("gh_token", token.replace(Regex("\\s+"), "")).apply()
+        ctx.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit()
+            .remove("gh_token").apply()
     }
 
     private fun openUrlFollow(rawUrl: String, ghToken: String = "", accept: String = ""): HttpURLConnection {
@@ -115,9 +144,6 @@ object SelfUpdater {
             return@withContext "Ative 'Permitir desta fonte' e toque em Atualizar de novo."
         }
         val ghTok = getGhToken(context).trim()
-        if (ghTok.isBlank()) {
-            return@withContext "Repositorio privado: cole o Token GitHub na ponte primeiro."
-        }
         var conn: HttpURLConnection? = null
         var lastCode = 0
         var assetDate = ""
@@ -171,74 +197,6 @@ object SelfUpdater {
         "Instalador aberto (${outFile.length() / 1048576} MB, APK de $assetDate). Toque em Atualizar!"
     }
 
-    suspend fun aiEditAndPush(repoSlug: String, srcPath: String, ghToken: String, geminiKey: String, userRequest: String): String = withContext(Dispatchers.IO) {
-        val cleanGh = ghToken.trim()
-        val cleanGem = geminiKey.replace(Regex("\\s+"), "")
-        if (cleanGh.isBlank()) return@withContext "Cole seu Token GitHub (ghp_...) abaixo para autorizar o commit."
-        if (cleanGem.isBlank()) return@withContext "Configure sua chave Gemini primeiro."
-        if (userRequest.isBlank()) return@withContext "Escreva o que quer atualizar no codigo."
-
-        val getConn = openUrlFollow("https://api.github.com/repos/$repoSlug/contents/$srcPath", cleanGh)
-        val gCode = getConn.responseCode
-        if (gCode !in 200..299) { getConn.disconnect(); return@withContext if (gCode == 404) "Erro ao ler GitHub (404): token sem acesso a este repositorio privado." else if (gCode == 401 || gCode == 403) "Erro ao ler GitHub ($gCode): token invalido, vencido ou sem permissao Contents." else "Erro ao ler GitHub ($gCode)." }
-        val fileJson = JSONObject(getConn.inputStream.bufferedReader().use { it.readText() })
-        getConn.disconnect()
-        val sha = fileJson.getString("sha")
-        val oldCode = String(Base64.decode(fileJson.getString("content").replace("\n", ""), Base64.DEFAULT), Charsets.UTF_8)
-
-        val prompt = """
-            Voce e engenheiro Kotlin Android. Aplique apenas a mudanca pedida no arquivo $srcPath.
-            Responda SOMENTE JSON valido sem markdown: {"search":"trecho exato antigo","replace":"novo trecho","summary":"resumo curto"}
-            Pedido: $userRequest
-
-            Codigo atual:
-            ${oldCode.take(60000)}
-        """.trimIndent()
-
-        var rawOut = ""
-        var lastErr = 0
-        for (model in discoverModels(cleanGem)) {
-            val gConn = (URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$cleanGem").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"; connectTimeout = 15000; readTimeout = 45000; doOutput = true
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            }
-            val body = JSONObject().put("contents", JSONArray().put(JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))))
-                .put("generationConfig", JSONObject().put("temperature", 0.1).put("responseMimeType", "application/json"))
-            gConn.outputStream.bufferedWriter().use { it.write(body.toString()) }
-            val rc = gConn.responseCode
-            if (rc in 200..299) {
-                rawOut = JSONObject(gConn.inputStream.bufferedReader().use { it.readText() })
-                    .getJSONArray("candidates").getJSONObject(0).getJSONObject("content")
-                    .getJSONArray("parts").getJSONObject(0).getString("text").trim()
-                gConn.disconnect()
-                if (rawOut.isNotBlank()) break
-            } else { lastErr = rc; gConn.disconnect() }
-        }
-        if (rawOut.isBlank()) return@withContext "Erro Gemini ($lastErr)."
-
-        val patch = runCatching { JSONObject(rawOut.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()) }
-            .getOrElse { return@withContext "IA retornou JSON invalido." }
-        val search = patch.optString("search", "")
-        val replace = patch.optString("replace", "")
-        val summary = patch.optString("summary", "Auto-update via app")
-        if (search.isBlank() || !oldCode.contains(search)) return@withContext "IA nao encontrou trecho exato seguro para editar."
-        val newCode = oldCode.replaceFirst(search, replace)
-        if (newCode.lines().size < 20 || newCode.length < (oldCode.length * 0.55).toInt()) return@withContext "Bloqueado por seguranca: alteracao reduziria demais o arquivo."
-
-        val putConn = (URL("https://api.github.com/repos/$repoSlug/contents/$srcPath").openConnection() as HttpURLConnection).apply {
-            requestMethod = "PUT"; connectTimeout = 15000; readTimeout = 30000; doOutput = true
-            setRequestProperty("User-Agent", "AndroidApp-SelfUpdater")
-            setRequestProperty("Authorization", "Bearer $cleanGh")
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-        }
-        putConn.outputStream.bufferedWriter().use {
-            it.write(JSONObject().put("message", "AutoUpdate: $summary").put("content", Base64.encodeToString(newCode.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)).put("sha", sha).toString())
-        }
-        val pCode = putConn.responseCode
-        putConn.disconnect()
-        if (pCode !in 200..299) return@withContext if (pCode == 401 || pCode == 403 || pCode == 404) "Falha no push GitHub ($pCode): token sem permissao Contents de escrita neste repositorio." else "Falha no push GitHub ($pCode)."
-        "Push enviado ($summary)! Aguarde ~2 min e toque em Baixar e Instalar."
-    }
 }
 
 @Composable
@@ -246,7 +204,6 @@ fun SelfUpdateDialog(
     repoSlug: String,
     apkAsset: String,
     srcPath: String,
-    geminiKey: String,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -271,7 +228,6 @@ fun SelfUpdateDialog(
         )
     }
     var ghToken by remember { mutableStateOf(SelfUpdater.getGhToken(context)) }
-    var editReq by remember { mutableStateOf("") }
     var statusMsg by remember { mutableStateOf("Pronto. Baixe a ultima build do GitHub ou leia seu codigo.") }
     var codePreview by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -318,9 +274,14 @@ fun SelfUpdateDialog(
                     onClick = {
                         scope.launch {
                             busy = true
-                            statusMsg = "Baixando APK mais recente..."
-                            statusMsg = SelfUpdater.downloadAndInstallApk(context, repoSlug, apkAsset)
-                            busy = false
+                            try {
+                                statusMsg = "Baixando APK mais recente..."
+                                statusMsg = SelfUpdater.downloadAndInstallApk(context, repoSlug, apkAsset)
+                            } catch (e: Exception) {
+                                statusMsg = "Falha na conexão ou na atualização: ${e.message ?: "erro inesperado"}"
+                            } finally {
+                                busy = false
+                            }
                         }
                     },
                     enabled = !busy,
@@ -333,16 +294,21 @@ fun SelfUpdateDialog(
                     onClick = {
                         scope.launch {
                             busy = true
-                            statusMsg = "Lendo $selectedPath no GitHub..."
-                            val r = SelfUpdater.fetchSourceCode(repoSlug, selectedPath, ghToken)
-                            if (r.isSuccess) {
-                                val code = r.getOrThrow()
-                                statusMsg = "Codigo lido: ${code.lines().size} linhas."
-                                codePreview = code.take(3500)
-                            } else {
-                                statusMsg = "Erro: ${r.exceptionOrNull()?.message}"
+                            try {
+                                statusMsg = "Lendo $selectedPath no GitHub..."
+                                val r = SelfUpdater.fetchSourceCode(repoSlug, selectedPath, ghToken)
+                                if (r.isSuccess) {
+                                    val code = r.getOrThrow()
+                                    statusMsg = "Codigo lido: ${code.lines().size} linhas."
+                                    codePreview = code.take(3500)
+                                } else {
+                                    statusMsg = "Erro: ${r.exceptionOrNull()?.message}"
+                                }
+                            } catch (e: Exception) {
+                                statusMsg = "Falha na conexão com GitHub: ${e.message ?: "erro inesperado"}"
+                            } finally {
+                                busy = false
                             }
-                            busy = false
                         }
                     },
                     enabled = !busy,
@@ -362,29 +328,6 @@ fun SelfUpdateDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                OutlinedTextField(
-                    value = editReq,
-                    onValueChange = { editReq = it },
-                    label = { Text("Pedido de melhoria no codigo", fontSize = 11.sp) },
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Button(
-                    onClick = {
-                        scope.launch {
-                            busy = true
-                            statusMsg = "IA editando $selectedPath..."
-                            statusMsg = SelfUpdater.aiEditAndPush(repoSlug, selectedPath, ghToken, geminiKey, editReq)
-                            busy = false
-                        }
-                    },
-                    enabled = !busy && editReq.isNotBlank(),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Aplicar Mudanca e Compilar na Nuvem")
-                }
 
                 if (codePreview.isNotBlank()) {
                     Text(

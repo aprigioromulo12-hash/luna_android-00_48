@@ -1795,7 +1795,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
 
         if (showUpdaterDialog) {
-            SelfUpdateDialog("aprigioromulo12-hash/luna_android-00_48", "alababa_latest.apk", "app/src/main/java/com/faixa/luna0048/HybridBrain.kt", brainConfig.geminiKey) { showUpdaterDialog = false }
+            SelfUpdateDialog("aprigioromulo12-hash/luna_android-00_48", "alababa_latest.apk", "app/src/main/java/com/faixa/luna0048/HybridBrain.kt") { showUpdaterDialog = false }
         }
         if (showSettingsDialog) {
             Dialog(onDismissRequest = { showSettingsDialog = false }) {
