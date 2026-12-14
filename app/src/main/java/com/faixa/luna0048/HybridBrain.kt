@@ -32,7 +32,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-3.5-flash-lite",
+    val geminiModel: String = "gemini-3.8-flash-lite",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -44,8 +44,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-3.5-flash-lite")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.5-flash-lite" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-3.8-flash-lite")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.8-flash-lite" else rawModel
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
             geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
@@ -61,7 +61,7 @@ object HybridBrain {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
             .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.5-flash-lite" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash-lite" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -256,11 +256,24 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-3.5-flash-lite" },
+            model.ifBlank { "gemini-3.8-flash-lite" },
             "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
             "Teste.",
             useSearch = false
         )
+    }
+
+    suspend fun availableGeminiFlashModels(key: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanKey = key.replace(Regex("\\s+"), "")
+        if (cleanKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Cole a chave Gemini primeiro."))
+        }
+        val models = discoverFlashModels(cleanKey)
+        if (models.isEmpty()) {
+            Result.failure(Exception("A API nao retornou modelos Gemini Flash compativeis para esta chave."))
+        } else {
+            Result.success(models)
+        }
     }
 
     suspend fun testOllama(url: String, model: String): Result<String> {
@@ -285,7 +298,7 @@ object HybridBrain {
         val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
-        val pref = preferredModel.trim().ifBlank { "gemini-3.5-flash-lite" }
+        val pref = preferredModel.trim().ifBlank { "gemini-3.8-flash-lite" }
         val candidates = listOf(pref)
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
@@ -386,7 +399,14 @@ object HybridBrain {
                 && methods.contains("generateContent")
             ) out.add(name)
         }
-        out.sortedDescending()
+        val preferred = listOf(
+            "gemini-3.8-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-flash",
+            "gemini-3.5-flash-lite"
+        )
+        preferred.filter { it in out } + out.filterNot { it in preferred }.sortedDescending()
     }.getOrDefault(emptyList())
 
     private fun postGemini(
