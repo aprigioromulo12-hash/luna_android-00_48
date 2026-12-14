@@ -212,7 +212,8 @@ object HybridBrain {
         val q = cur.replace(Regex("https?://\\S+"), "").trim().take(120)
         if (q.length < 3) return@withContext ""
         val hits = mutableListOf<WebDoc>()
-        hits.addAll(fetchBingWeb(q))
+        hits.addAll(fetchDuckDuckGo(q))
+        if (hits.size < 4) hits.addAll(fetchBingWeb(q))
         if (hits.size < 4) hits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(q, "UTF-8")}&format=rss"))
         if (hits.size < 5) hits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(q, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
         val uniq = hits.distinctBy { it.url }.filter { it.url.startsWith("http") }.take(4)
@@ -304,7 +305,8 @@ object HybridBrain {
             }
             val cleanQ = extractSearchKeywords(userPrompt)
             if (allowWebSearch && cleanQ.length >= 2) {
-                nativeHits.addAll(fetchBingWeb(cleanQ))
+                nativeHits.addAll(fetchDuckDuckGo(cleanQ))
+                if (nativeHits.size < 4) nativeHits.addAll(fetchBingWeb(cleanQ))
                 nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ + " when:7d", "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
                 if (nativeHits.isEmpty()) {
                     val shortQ = cleanQ.split(" ").take(2).joinToString(" ")
@@ -555,6 +557,42 @@ object HybridBrain {
         }
         return href
     }
+
+    private fun fetchDuckDuckGo(query: String): List<WebDoc> = runCatching {
+        val u = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}&kl=br-pt"
+        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 4000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        }
+        val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+        conn.disconnect()
+        if (html.isBlank()) return@runCatching emptyList()
+
+        val linkRx = Regex(
+            """<a\b(?=[^>]*class="[^"]*result__a[^"]*")(?=[^>]*href="([^"]+)")[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val snippetRx = Regex(
+            """<a\b[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val snippets = snippetRx.findAll(html).map { cleanHtmlLite(it.groupValues[1]) }.toList()
+        val hits = mutableListOf<WebDoc>()
+        for ((index, match) in linkRx.findAll(html).withIndex()) {
+            val rawHref = match.groupValues[1].replace("&amp;", "&")
+            val encodedUrl = Regex("[?&]uddg=([^&]+)").find(rawHref)?.groupValues?.get(1)
+            val resultUrl = if (encodedUrl == null) rawHref else
+                runCatching { URLDecoder.decode(encodedUrl, "UTF-8") }.getOrDefault("")
+            val title = cleanHtmlLite(match.groupValues[2])
+            if (resultUrl.startsWith("http") && title.isNotBlank() && !resultUrl.contains("duckduckgo.com")) {
+                hits.add(WebDoc(title, resultUrl, snippets.getOrNull(index).orEmpty().take(220)))
+                if (hits.size >= 5) break
+            }
+        }
+        hits
+    }.getOrDefault(emptyList())
 
     private fun fetchBingWeb(query: String): List<WebDoc> = runCatching {
         val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
