@@ -296,7 +296,11 @@ object HybridBrain {
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
         val pref = preferredModel.trim()
-        val candidates = listOf("gemini-3.8-flash")
+        val candidates = listOf(
+            pref,
+            "gemini-2.5-flash",
+            "gemini-3.1-flash-lite"
+        ).filter { it.isNotBlank() }.distinct()
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
         val hasUrl = !urlMatch.isNullOrBlank()
@@ -385,9 +389,17 @@ object HybridBrain {
             val o = arr.getJSONObject(i)
             val name = o.optString("name", "").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-            if (name in listOf("gemini-3.8-flash") && methods.contains("generateContent")) out.add(name)
+            if (
+                name.startsWith("gemini-") &&
+                name.contains("flash", ignoreCase = true) &&
+                methods.contains("generateContent") &&
+                listOf("embedding", "imagen", "tts", "vision", "audio", "live")
+                    .none { name.contains(it, ignoreCase = true) }
+            ) {
+                out.add(name)
+            }
         }
-        out.sortedDescending()
+        out.distinct().sortedDescending()
     }.getOrDefault(emptyList())
 
     private fun postGemini(
