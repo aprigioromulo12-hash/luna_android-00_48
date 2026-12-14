@@ -53,5 +53,5 @@ jobs:
           APK=$(ls app/build/outputs/apk/debug/*.apk | head -n 1)
           cp "$APK" alababa_latest.apk
           BUILD_INFO="Auto build do commit $GITHUB_SHA em $(date -u '+%d/%m/%Y %H:%M UTC')"
-          gh release delete latest --yes --cleanup-tag >/dev/null 2>&1 || true
-          gh release create latest alababa_latest.apk --target "$GITHUB_SHA" --title "Latest APK - $(date -u '+%d/%m/%Y %H:%M UTC')" --notes "$BUILD_INFO"
+          gh release delete latest --repo aprigioromulo12-hash/luna_android-00_48 --yes --cleanup-tag >/dev/null 2>&1 || true
+          gh release create latest alababa_latest.apk --repo aprigioromulo12-hash/luna_android-00_48 --target "$GITHUB_SHA" --title "Latest APK - $(date -u '+%d/%m/%Y %H:%M UTC')" --notes "$BUILD_INFO"
