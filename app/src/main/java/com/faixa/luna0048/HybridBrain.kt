@@ -212,7 +212,7 @@ object HybridBrain {
         val q = cur.replace(Regex("https?://\\S+"), "").trim().take(120)
         if (q.length < 3) return@withContext ""
         val hits = mutableListOf<WebDoc>()
-        hits.addAll(fetchDuckDuckGo(q))
+        hits.addAll(fetchBingWeb(q))
         if (hits.size < 4) hits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(q, "UTF-8")}&format=rss"))
         if (hits.size < 5) hits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(q, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
         val uniq = hits.distinctBy { it.url }.filter { it.url.startsWith("http") }.take(4)
