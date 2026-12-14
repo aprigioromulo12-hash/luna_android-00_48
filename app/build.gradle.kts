@@ -12,25 +12,11 @@ android {
         applicationId = "com.faixa.luna0048"
         minSdk = 26
         targetSdk = 35
-        versionCode = 21
-        versionName = "3.4.2"
+        versionCode = 22
+        versionName = "3.4.3"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
-        }
-    }
-
-    val signingStorePath = System.getenv("ANDROID_SIGNING_STORE_PATH")
-    if (!signingStorePath.isNullOrBlank()) {
-        val signingPassword = System.getenv("ANDROID_SIGNING_PASSWORD")
-            ?.takeIf { it.isNotBlank() }
-            ?: error("ANDROID_SIGNING_PASSWORD must be set when using a custom signing keystore.")
-        signingConfigs.getByName("debug") {
-            storeFile = file(signingStorePath)
-            storePassword = signingPassword
-            keyAlias = "alababa-stable"
-            keyPassword = signingPassword
-            storeType = "PKCS12"
         }
     }
 
