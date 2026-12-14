@@ -3,6 +3,8 @@ name: Build Luna 00_48 Android 15 APK
 on:
   push:
     branches: [ "main", "master" ]
+  pull_request:
+    branches: [ "main", "master" ]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +27,7 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug --no-daemon
       - name: Publish Latest Release
+        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
