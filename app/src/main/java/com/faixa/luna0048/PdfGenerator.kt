@@ -178,7 +178,7 @@ object PdfGenerator {
 
         c.drawLine(170f, 775f, 425f, 775f, linePaint)
         c.drawText(bizName, 230f, 792f, textDark)
-        c.drawText("Alababa IA • OrçaFácil Pro", 222f, 818f, Paint(textDark).apply { textSize = 9.5f })
+        c.drawText("Trindade IA • OrçaFácil Pro", 222f, 818f, Paint(textDark).apply { textSize = 9.5f })
 
         pdf.finishPage(page)
         FileOutputStream(file).use { out -> pdf.writeTo(out) }

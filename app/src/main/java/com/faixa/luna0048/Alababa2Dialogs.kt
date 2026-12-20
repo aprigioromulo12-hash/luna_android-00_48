@@ -55,7 +55,7 @@ fun HybridEnginePanel(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-            text = "❤️ Alababa IA 3.4.1 — Familia",
+            text = "❤️ Trindade IA 3.4.1 — Familia",
             color = DlgGold,
             fontWeight = FontWeight.Bold,
             fontSize = 16.sp
@@ -153,7 +153,7 @@ fun HybridEnginePanel(
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Text(
-                        if (testing) "Testando..." else "3️⃣ Ligar Alababa Agora!",
+                        if (testing) "Testando..." else "3️⃣ Ligar Trindade Agora!",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp
                     )
@@ -219,7 +219,7 @@ fun HybridEnginePanel(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("gemini-3.8-flash" to "3.8 Flash", "gemini-3.1-flash-lite" to "3.1 Lite").forEach { (id, lbl) ->
+                listOf("gemini-2.5-flash" to "2.5 Flash", "gemini-3.8-flash" to "3.8 Flash", "gemini-3.1-flash-lite" to "3.1 Lite").forEach { (id, lbl) ->
                     val active = geminiModel == id
                     OutlinedButton(
                         onClick = {
@@ -472,7 +472,7 @@ fun FamilyGuideDialog(
                         "• Toque no botao la em cima ('🔑 Ligar IA').\n" +
                         "• Toque em '1️⃣ Pegar minha chave gratis'.\n" +
                         "• Entre com seu Gmail, toque em 'Create API key' e copie o codigo.\n" +
-                        "• Volte aqui, cole na caixa '2️⃣' e aperte o botao verde '3️⃣ Ligar Alababa Agora!'.",
+                        "• Volte aqui, cole na caixa '2️⃣' e aperte o botao verde '3️⃣ Ligar Trindade Agora!'.",
                     color = DlgText,
                     fontSize = 13.sp
                 )

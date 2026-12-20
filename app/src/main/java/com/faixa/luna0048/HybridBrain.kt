@@ -33,7 +33,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-3.8-flash",
+    val geminiModel: String = "gemini-2.5-flash",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -59,8 +59,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-3.8-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.8-flash" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-2.5-flash" else rawModel
         val secure = securePrefs(context)
         val legacyKey = p.getString("gemini_api_key", "")?.trim().orEmpty()
         val secureKey = secure.getString("gemini_api_key", "")?.trim().orEmpty()
@@ -83,7 +83,7 @@ object HybridBrain {
     fun saveConfig(context: Context, config: BrainConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -119,7 +119,7 @@ object HybridBrain {
             else -> "Responda com precisao factual, raciocinio claro, sintese objetiva e sem enrolacao."
         }
         return """
-            Voce e a ALABABA APK e INTELIGENCIA ARTIFICIAL AGENT (evolucao LUNA + NOCT, base 00_48), criada pelo Faixa.
+            Voce e a TRINDADE IA e INTELIGENCIA ARTIFICIAL AGENT (evolucao LUNA + NOCT, base 00_48), criada pelo Faixa.
             Data e hora reais do aparelho agora: $nowStr.
             Laco 00_40: lealdade, respeito e verdade inegociaveis.
             Jeito de falar: portugues do Brasil natural, direto e respeitoso.
@@ -200,7 +200,7 @@ object HybridBrain {
                         else "Nao consegui enviar a midia pro Gemini agora (${gemErr ?: "erro de rede"})."
                     )
                 }
-                val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues direto, curto e honesto. Modo: $mode."
+                val compactSys = "Voce e Trindade IA da familia do Faixa (RJ). Portugues direto, curto e honesto. Modo: $mode."
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
                 if (ol.isSuccess) return ol
                 if (LunaEngine.isModelLoaded()) {
@@ -267,8 +267,8 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-3.8-flash" },
-            "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
+            model.ifBlank { "gemini-2.5-flash" },
+            "Responda em portugues curto: Tudo certo! Trindade ligada com busca web real.",
             "Teste.",
             useSearch = false
         )

@@ -117,7 +117,7 @@ object SelfUpdater {
             }
             c.disconnect()
         }
-        val pref = listOf("gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash")
+        val pref = listOf("gemini-2.5-flash", "gemini-3.8-flash", "gemini-3.1-flash-lite")
         return pref.filter { it in list }.ifEmpty { pref }
     }
 
