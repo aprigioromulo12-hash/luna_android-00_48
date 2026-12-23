@@ -52,6 +52,7 @@ fun HybridEnginePanel(
     var showAdvanced by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
+    var availableGeminiModels by remember { mutableStateOf<List<String>>(emptyList()) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
@@ -117,7 +118,10 @@ fun HybridEnginePanel(
 
                 OutlinedTextField(
                     value = geminiKey,
-                    onValueChange = { geminiKey = it },
+                    onValueChange = {
+                        geminiKey = it
+                        availableGeminiModels = emptyList()
+                    },
                     label = { Text("2️⃣ Cole a chave aqui (AIza...)", fontSize = 13.sp) },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
@@ -218,20 +222,43 @@ fun HybridEnginePanel(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("gemini-2.5-flash" to "2.5 Flash", "gemini-3.8-flash" to "3.8 Flash", "gemini-3.1-flash-lite" to "3.1 Lite").forEach { (id, lbl) ->
-                    val active = geminiModel == id
-                    OutlinedButton(
-                        onClick = {
-                            geminiModel = id
-                            val updated = BrainConfig(mode, geminiKey, id, ollamaUrl, ollamaModel)
-                            HybridBrain.saveConfig(context, updated)
-                            onConfigChanged(updated)
-                        },
-                        modifier = Modifier.weight(1f),
-                        border = BorderStroke(1.dp, if (active) DlgGold else Color(0xFF3A4458))
-                    ) {
-                        Text(lbl, color = if (active) DlgGold else DlgDim, fontSize = 11.sp)
+            OutlinedButton(
+                enabled = !testing && geminiKey.isNotBlank(),
+                onClick = {
+                    testing = true
+                    statusMsg = "Consultando modelos disponíveis para sua chave..."
+                    scope.launch {
+                        val result = HybridBrain.availableGeminiFlashModels(geminiKey)
+                        testing = false
+                        result.onSuccess { models ->
+                            availableGeminiModels = models
+                            statusMsg = "Modelos encontrados: ${models.joinToString()}"
+                        }.onFailure {
+                            statusMsg = "Não consegui listar os modelos: ${it.message}"
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("Buscar nomes atuais dos modelos Gemini", color = DlgGold, fontSize = 12.sp)
+            }
+
+            availableGeminiModels.chunked(2).forEach { rowModels ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    rowModels.forEach { id ->
+                        val active = geminiModel == id
+                        OutlinedButton(
+                            onClick = {
+                                geminiModel = id
+                                val updated = BrainConfig(mode, geminiKey, id, ollamaUrl, ollamaModel)
+                                HybridBrain.saveConfig(context, updated)
+                                onConfigChanged(updated)
+                            },
+                            modifier = Modifier.weight(1f),
+                            border = BorderStroke(1.dp, if (active) DlgGold else Color(0xFF3A4458))
+                        ) {
+                            Text(id, color = if (active) DlgGold else DlgDim, fontSize = 11.sp)
+                        }
                     }
                 }
             }

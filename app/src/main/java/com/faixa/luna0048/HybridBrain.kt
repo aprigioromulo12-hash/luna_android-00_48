@@ -20,7 +20,7 @@ import java.util.Locale
 
 enum class EngineMode(val id: String, val label: String, val shortLabel: String) {
     AUTO("auto", "Auto (Facil)", "Auto"),
-    GEMINI("gemini", "Gemini 2.5", "Gemini 2.5"),
+    GEMINI("gemini", "Gemini 3.1", "Gemini 2.5"),
     OLLAMA("ollama", "Ollama", "Ollama"),
     OFFLINE("offline", "Sem Internet", "Offline");
 
@@ -33,7 +33,7 @@ enum class EngineMode(val id: String, val label: String, val shortLabel: String)
 data class BrainConfig(
     val mode: EngineMode = EngineMode.AUTO,
     val geminiKey: String = "",
-    val geminiModel: String = "gemini-2.5-flash",
+    val geminiModel: String = "gemini-3.8-flash-lite",
     val ollamaUrl: String = "http://127.0.0.1:11434",
     val ollamaModel: String = "gemma3:1b"
 )
@@ -59,8 +59,8 @@ object HybridBrain {
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-2.5-flash")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-2.5-flash" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-3.1-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.1-flash" else rawModel
         val secure = securePrefs(context)
         val legacyKey = p.getString("gemini_api_key", "")?.trim().orEmpty()
         val secureKey = secure.getString("gemini_api_key", "")?.trim().orEmpty()
@@ -92,6 +92,12 @@ object HybridBrain {
             .apply()
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove("gemini_api_key")
+            .apply()
+    }
+
+    private fun saveGeminiModel(context: Context, model: String) {
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .putString("gemini_model", model)
             .apply()
     }
 
@@ -161,13 +167,19 @@ object HybridBrain {
         }
         val hasMedia = !mediaMimeType.isNullOrBlank() && !mediaBase64.isNullOrBlank()
         if (cleanPrompt.isBlank() && !hasMedia) return Result.success("Pode falar, mandar foto/video ou escrever sua pergunta.")
+        val activeGeminiModel = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString("gemini_model", config.geminiModel)?.takeIf { it.isNotBlank() } ?: config.geminiModel
 
         return when (config.mode) {
             EngineMode.GEMINI -> {
                 if (config.geminiKey.isBlank()) {
                     Result.success("Para conversar, pesquisar ou ver foto/video, toque em 'Ligar IA' la em cima e cole sua chave do Google.")
                 } else {
-                    val r = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
+                    val r = callGeminiWithFallback(
+                        config.geminiKey, activeGeminiModel, sysPrompt, cleanPrompt,
+                        mediaMimeType, mediaBase64,
+                        onModelSelected = { saveGeminiModel(context, it) }
+                    )
                     if (r.isSuccess) r else Result.success("Nao consegui falar com o Gemini agora: ${r.exceptionOrNull()?.message}")
                 }
             }
@@ -190,7 +202,11 @@ object HybridBrain {
             EngineMode.AUTO -> {
                 var gemErr: String? = null
                 if (config.geminiKey.isNotBlank()) {
-                    val gem = callGeminiWithFallback(config.geminiKey, config.geminiModel, sysPrompt, cleanPrompt, mediaMimeType, mediaBase64)
+                    val gem = callGeminiWithFallback(
+                        config.geminiKey, activeGeminiModel, sysPrompt, cleanPrompt,
+                        mediaMimeType, mediaBase64,
+                        onModelSelected = { saveGeminiModel(context, it) }
+                    )
                     if (gem.isSuccess) return gem
                     gemErr = gem.exceptionOrNull()?.message
                 }
@@ -225,6 +241,7 @@ object HybridBrain {
         if (q.length < 3) return@withContext ""
         val hits = mutableListOf<WebDoc>()
         hits.addAll(fetchBingWeb(q))
+       
         if (hits.size < 4) hits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(q, "UTF-8")}&format=rss"))
         if (hits.size < 5) hits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(q, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
         val uniq = hits.distinctBy { it.url }.filter { it.url.startsWith("http") }.take(4)
@@ -267,11 +284,24 @@ object HybridBrain {
         if (cleanKey.isBlank()) return Result.failure(IllegalArgumentException("Cole o codigo AIza... primeiro."))
         return callGeminiWithFallback(
             cleanKey,
-            model.ifBlank { "gemini-2.5-flash" },
-            "Responda em portugues curto: Tudo certo! Trindade ligada com busca web real.",
+            model.ifBlank { "gemini-3.8-flash-lite" },
+            "Responda em portugues curto: Tudo certo! Alababa 2.9 ligada com busca web real.",
             "Teste.",
             useSearch = false
         )
+    }
+
+    suspend fun availableGeminiFlashModels(key: String): Result<List<String>> = withContext(Dispatchers.IO) {
+        val cleanKey = key.replace(Regex("\\s+"), "")
+        if (cleanKey.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("Cole a chave Gemini primeiro."))
+        }
+        val models = discoverFlashModels(cleanKey)
+        if (models.isEmpty()) {
+            Result.failure(Exception("A API nao retornou modelos Gemini Flash compativeis para esta chave."))
+        } else {
+            Result.success(models)
+        }
     }
 
     suspend fun testOllama(url: String, model: String): Result<String> {
@@ -290,17 +320,14 @@ object HybridBrain {
         userPrompt: String,
         mediaMimeType: String? = null,
         mediaBase64: String? = null,
-        useSearch: Boolean = true
+        useSearch: Boolean = true,
+        onModelSelected: (String) -> Unit = {}
     ): Result<String> = withContext(Dispatchers.IO) {
         val cleanKey = key.replace(Regex("\\s+"), "")
         if (cleanKey.isBlank()) return@withContext Result.failure(Exception("Chave vazia."))
 
-        val pref = preferredModel.trim()
-        val candidates = listOf(
-            pref,
-            "gemini-2.5-flash",
-            "gemini-3.1-flash-lite"
-        ).filter { it.isNotBlank() }.distinct()
+        val pref = preferredModel.trim().ifBlank { "gemini-3.8-flash-lite" }
+        val candidates = listOf(pref)
 
         val urlMatch = Regex("https?://\\S+").find(userPrompt)?.value
         val hasUrl = !urlMatch.isNullOrBlank()
@@ -319,7 +346,8 @@ object HybridBrain {
             }
             val cleanQ = extractSearchKeywords(userPrompt)
             if (allowWebSearch && cleanQ.length >= 2) {
-                nativeHits.addAll(fetchBingWeb(cleanQ))
+                nativeHits.addAll(fetchDuckDuckGo(cleanQ))
+                if (nativeHits.size < 4) nativeHits.addAll(fetchBingWeb(cleanQ))
                 nativeHits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(cleanQ + " when:7d", "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
                 if (nativeHits.isEmpty()) {
                     val shortQ = cleanQ.split(" ").take(2).joinToString(" ")
@@ -361,7 +389,10 @@ object HybridBrain {
                     res = postGemini(cleanKey, m, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, false, false, uniqueNative)
                 }
             }
-            if (res.isSuccess) return@withContext res
+            if (res.isSuccess) {
+                if (m != pref) onModelSelected(m)
+                return@withContext res
+            }
             lastErr = res.exceptionOrNull()?.message ?: lastErr
             if (lastErr.contains("401") || lastErr.contains("403") || lastErr.contains("API_KEY_INVALID") || lastErr.contains("API key not valid", true)) {
                 return@withContext Result.failure(Exception("Chave recusada pelo Google: $lastErr"))
@@ -371,7 +402,10 @@ object HybridBrain {
             for (dm in discoverFlashModels(cleanKey)) {
                 if (dm in candidates) continue
                 val res = postGemini(cleanKey, dm, "$sysPrompt\n\n$STRICT_WEB_RULES", enrichedPrompt, mediaMimeType, mediaBase64, (wantsWeb && allowWebSearch), (hasUrl && wantsWeb && allowWebSearch), uniqueNative)
-                if (res.isSuccess) return@withContext res
+                if (res.isSuccess) {
+                    onModelSelected(dm)
+                    return@withContext res
+                }
             }
         }
         Result.failure(Exception(lastErr))
@@ -389,17 +423,18 @@ object HybridBrain {
             val o = arr.getJSONObject(i)
             val name = o.optString("name", "").removePrefix("models/")
             val methods = o.optJSONArray("supportedGenerationMethods")?.toString() ?: ""
-            if (
-                name.startsWith("gemini-") &&
-                name.contains("flash", ignoreCase = true) &&
-                methods.contains("generateContent") &&
-                listOf("embedding", "imagen", "tts", "vision", "audio", "live")
-                    .none { name.contains(it, ignoreCase = true) }
-            ) {
-                out.add(name)
-            }
+            if (name.startsWith("gemini-") && name.contains("flash", ignoreCase = true)
+                && methods.contains("generateContent")
+            ) out.add(name)
         }
-        out.distinct().sortedDescending()
+        val preferred = listOf(
+            "gemini-3.8-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-3.1-flash-lite",
+            "gemini-3.1-flash",
+            "gemini-3.5-flash-lite"
+        )
+        preferred.filter { it in out } + out.filterNot { it in preferred }.sortedDescending()
     }.getOrDefault(emptyList())
 
     private fun postGemini(
@@ -521,11 +556,12 @@ object HybridBrain {
         if (Regex("https?://\\S+").containsMatchIn(q)) return true
         val blocked = Regex("^(oi|ola|bom dia|boa tarde|boa noite|e ai|eae|blz|beleza|tudo bem|td bem|valeu|obrigado|obg|tmj|ok|show|fechou|legal|mano|faixa|jarvis|javis|alababa|luna|noct)[\\s!?.]*$")
         if (blocked.matches(q)) return false
-        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config|memoria|lembra|guarda)\\b")
+        val codeOrSys = Regex("\\b(kotlin|python|java|gradle|android|termux|git|commit|apk|codigo|script|erro|bug|regex|funcao|variavel|classe|compose|xml|json|html|css|sql|ajuste|config)\\b")
         val explicit = Regex("\\b(pesquis\\w*|busqu\\w*|buscar|procur\\w*|internet|web|google|bing|notici\\w*|manchete\\w*|hoje|agora|ontem|amanha|placar|resultado\\w*|jogo\\w*|campeonato|tabela|clima|tempo|previsao|temperatura|cotacao|dolar|euro|bitcoin|preco|valor|lancamento|quem ganhou|quem venceu|quanto ta|quanto custa|ao vivo|atualizad\\w*|feriado|eleicao|2025|2026|cripto|acoes|day trade|dropshipping|afiliados|venda|servicos|automacao|ia)\\b")
         if (explicit.containsMatchIn(q)) return true
-        if (codeOrSys.containsMatchIn(q)) return false
-        return false
+        if (Regex("\\b(memoria|lembra|guarda)\\b").containsMatchIn(q)) return false
+        if (codeOrSys.containsMatchIn(q)) return true
+        return q.contains("?") || Regex("\\b(como|qual|quais|quem|quando|onde|porque|por que|quanto|explique|compare|recomende|ensine)\\b").containsMatchIn(q)
     }
 
     private fun isRelevantWebResult(userPrompt: String, cleanQ: String, title: String, snippet: String): Boolean {
@@ -569,6 +605,42 @@ object HybridBrain {
         }
         return href
     }
+
+    private fun fetchDuckDuckGo(query: String): List<WebDoc> = runCatching {
+        val u = "https://html.duckduckgo.com/html/?q=${URLEncoder.encode(query, "UTF-8")}&kl=br-pt"
+        val conn = (URL(u).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 3000
+            readTimeout = 4000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+            setRequestProperty("Accept-Language", "pt-BR,pt;q=0.9,en;q=0.8")
+        }
+        val html = if (conn.responseCode in 200..299) conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() } else ""
+        conn.disconnect()
+        if (html.isBlank()) return@runCatching emptyList()
+
+        val linkRx = Regex(
+            """<a\b(?=[^>]*class="[^"]*result__a[^"]*")(?=[^>]*href="([^"]+)")[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val snippetRx = Regex(
+            """<a\b[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>""",
+            setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+        )
+        val snippets = snippetRx.findAll(html).map { cleanHtmlLite(it.groupValues[1]) }.toList()
+        val hits = mutableListOf<WebDoc>()
+        for ((index, match) in linkRx.findAll(html).withIndex()) {
+            val rawHref = match.groupValues[1].replace("&amp;", "&")
+            val encodedUrl = Regex("[?&]uddg=([^&]+)").find(rawHref)?.groupValues?.get(1)
+            val resultUrl = if (encodedUrl == null) rawHref else
+                runCatching { URLDecoder.decode(encodedUrl, "UTF-8") }.getOrDefault("")
+            val title = cleanHtmlLite(match.groupValues[2])
+            if (resultUrl.startsWith("http") && title.isNotBlank() && !resultUrl.contains("duckduckgo.com")) {
+                hits.add(WebDoc(title, resultUrl, snippets.getOrNull(index).orEmpty().take(220)))
+                if (hits.size >= 5) break
+            }
+        }
+        hits
+    }.getOrDefault(emptyList())
 
     private fun fetchBingWeb(query: String): List<WebDoc> = runCatching {
         val u = "https://www.bing.com/search?q=${URLEncoder.encode(query, "UTF-8")}&setlang=pt-BR&cc=BR"
