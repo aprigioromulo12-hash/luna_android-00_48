@@ -1,7 +1,8 @@
 package com.faixa.luna0048
 import android.util.Base64
-
 import android.content.Context
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -41,14 +42,36 @@ private data class WebDoc(val title: String, val url: String, val snippet: Strin
 
 object HybridBrain {
     private const val PREFS = "lababa_prefs"
+    private const val SECURE_PREFS = "lababa_secure_prefs"
+
+    private fun securePrefs(context: Context) = run {
+        val masterKey = MasterKey.Builder(context)
+            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        EncryptedSharedPreferences.create(
+            context,
+            SECURE_PREFS,
+            masterKey,
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
+    }
 
     fun loadConfig(context: Context): BrainConfig {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val rawModel = p.getString("gemini_model", "gemini-3.8-flash-lite")?.trim().orEmpty()
-        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.8-flash-lite" else rawModel
+        val rawModel = p.getString("gemini_model", "gemini-3.1-flash")?.trim().orEmpty()
+        val fixedModel = if (rawModel.isBlank() || !rawModel.startsWith("gemini-")) "gemini-3.1-flash" else rawModel
+        val secure = securePrefs(context)
+        val legacyKey = p.getString("gemini_api_key", "")?.trim().orEmpty()
+        val secureKey = secure.getString("gemini_api_key", "")?.trim().orEmpty()
+        val geminiKey = secureKey.ifBlank { legacyKey }
+        if (secureKey.isBlank() && legacyKey.isNotBlank()) {
+            secure.edit().putString("gemini_api_key", legacyKey).apply()
+            p.edit().remove("gemini_api_key").apply()
+        }
         return BrainConfig(
             mode = EngineMode.fromId(p.getString("brain_mode", EngineMode.AUTO.id)),
-            geminiKey = p.getString("gemini_api_key", "")?.trim() ?: "",
+            geminiKey = geminiKey,
             geminiModel = fixedModel,
             ollamaUrl = p.getString("ollama_url", "http://127.0.0.1:11434")?.trim().orEmpty()
                 .ifBlank { "http://127.0.0.1:11434" },
@@ -60,10 +83,15 @@ object HybridBrain {
     fun saveConfig(context: Context, config: BrainConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
-            .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash-lite" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
+            .apply()
+        securePrefs(context).edit()
+            .putString("gemini_api_key", config.geminiKey.replace(Regex("\\s+"), ""))
+            .apply()
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+            .remove("gemini_api_key")
             .apply()
     }
 
@@ -212,8 +240,8 @@ object HybridBrain {
         val q = cur.replace(Regex("https?://\\S+"), "").trim().take(120)
         if (q.length < 3) return@withContext ""
         val hits = mutableListOf<WebDoc>()
-        hits.addAll(fetchDuckDuckGo(q))
-        if (hits.size < 4) hits.addAll(fetchBingWeb(q))
+        hits.addAll(fetchBingWeb(q))
+       
         if (hits.size < 4) hits.addAll(fetchRss("https://www.bing.com/news/search?q=${URLEncoder.encode(q, "UTF-8")}&format=rss"))
         if (hits.size < 5) hits.addAll(fetchRss("https://news.google.com/rss/search?q=${URLEncoder.encode(q, "UTF-8")}&hl=pt-BR&gl=BR&ceid=BR:pt-419"))
         val uniq = hits.distinctBy { it.url }.filter { it.url.startsWith("http") }.take(4)

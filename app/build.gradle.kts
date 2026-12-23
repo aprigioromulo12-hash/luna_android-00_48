@@ -20,16 +20,6 @@ android {
         }
     }
 
-        signingConfigs {
-        getByName("debug") {
-            storeFile = file("alababa_debug.p12")
-            storePassword = "alababa0048"
-            keyAlias = "alababa"
-            keyPassword = "alababa0048"
-            storeType = "PKCS12"
-        }
-    }
-
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -62,5 +52,6 @@ dependencies {
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("dev.ffmpegkit-maintained:llama-android:0.1.1")
 }
