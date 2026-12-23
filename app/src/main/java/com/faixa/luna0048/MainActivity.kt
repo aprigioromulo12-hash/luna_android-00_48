@@ -493,7 +493,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-BR")
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Alababa IA")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Fale com o Trindade IA")
                 }
                 micLauncher.launch(intent)
             } catch (_: Exception) {
@@ -567,7 +567,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     if (panelBitmap != null) {
                         Image(
                             bitmap = panelBitmap,
-                            contentDescription = "Alababa IA Painel",
+                            contentDescription = "Trindade IA Painel",
                             contentScale = ContentScale.FillBounds,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -581,7 +581,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         ) {
                             Text("🐦‍🔥", fontSize = 56.sp)
                             Spacer(Modifier.height(10.dp))
-                            Text("ALABABA IA 2.1", color = PhoenixGold, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+                            Text("TRINDADE IA", color = PhoenixGold, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                             Text("CRIADO POR FAIXA", color = TextMain, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -1073,7 +1073,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                         Spacer(Modifier.width(8.dp))
                                         Column {
                                             Text(
-                                                text = "ALABABA IA",
+                                                text = "TRINDADE IA",
                                                 color = PhoenixGold,
                                                 fontSize = 18.sp,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -1285,7 +1285,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("🐦‍🔥 Alababa IA 3.4.1 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                            Text("🐦‍🔥 Trindade IA 3.4.1 Pronto", color = PhoenixGold, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                                             Text(
                                                 text = if (loadedModel != null) {
                                                     "Modo: $selectedMode • Cérebro: $loadedModel"
@@ -1335,7 +1335,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                                     text = when {
                                                         isUser -> "${if (isFaixaOwner) "FAIXA ✓" else "FAMÍLIA"} • ${msg.time}"
                                                         isSystem -> "SISTEMA • ${msg.time}"
-                                                        else -> "ALABABA 2.1 • ${msg.time}"
+                                                        else -> "TRINDADE • ${msg.time}"
                                                     },
                                                     color = borderColor,
                                                     fontSize = 10.sp,
@@ -1486,7 +1486,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                                     value = inputText,
                                     onValueChange = { inputText = it },
                                     placeholder = {
-                                        Text("Escreva para o Alababa IA...", color = TextDim, fontSize = 14.sp)
+                                        Text("Escreva para o Trindade IA...", color = TextDim, fontSize = 14.sp)
                                     },
                                     maxLines = 4,
                                     colors = OutlinedTextFieldDefaults.colors(
@@ -2211,7 +2211,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private fun shareBackup(context: Context, messages: List<ChatMessage>, memories: List<String>) {
         val json = JSONObject().apply {
-            put("app", "Alababa IA")
+            put("app", "Trindade IA")
             put("memories", JSONArray(memories))
             put("messages", JSONArray().apply {
                 messages.forEach { m ->
@@ -2226,9 +2226,9 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, "Backup Alababa IA")
+            putExtra(Intent.EXTRA_SUBJECT, "Backup Trindade IA")
             putExtra(Intent.EXTRA_TEXT, json)
         }
-        context.startActivity(Intent.createChooser(intent, "Salvar backup do Alababa IA"))
+        context.startActivity(Intent.createChooser(intent, "Salvar backup do Trindade IA"))
     }
 }

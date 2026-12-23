@@ -146,7 +146,7 @@ object LunaEngine {
                 } else ""
 
                 val systemPrompt =
-                    "Alababa IA do Faixa (RJ). Portugues claro, curto e sem asteriscos. " +
+                    "Trindade IA do Faixa (RJ). Portugues claro, curto e sem asteriscos. " +
                         modeGuide + memHint
 
                 val historyBlock = recentHistory.takeLast(2).joinToString("\n") { (role, text) ->

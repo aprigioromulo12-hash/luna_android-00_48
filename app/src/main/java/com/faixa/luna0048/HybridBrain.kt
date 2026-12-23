@@ -20,7 +20,7 @@ import java.util.Locale
 
 enum class EngineMode(val id: String, val label: String, val shortLabel: String) {
     AUTO("auto", "Auto (Facil)", "Auto"),
-    GEMINI("gemini", "Gemini 2.5", "Gemini 2.5"),
+    GEMINI("gemini", "Gemini 3.1", "Gemini 2.5"),
     OLLAMA("ollama", "Ollama", "Ollama"),
     OFFLINE("offline", "Sem Internet", "Offline");
 
@@ -83,7 +83,7 @@ object HybridBrain {
     fun saveConfig(context: Context, config: BrainConfig) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("brain_mode", config.mode.id)
-            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-3.8-flash" })
+            .putString("gemini_model", config.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
             .putString("ollama_url", config.ollamaUrl.trim().trimEnd('/').ifBlank { "http://127.0.0.1:11434" })
             .putString("ollama_model", config.ollamaModel.trim().ifBlank { "gemma3:1b" })
             .apply()
@@ -125,7 +125,7 @@ object HybridBrain {
             else -> "Responda com precisao factual, raciocinio claro, sintese objetiva e sem enrolacao."
         }
         return """
-            Voce e a ALABABA APK e INTELIGENCIA ARTIFICIAL AGENT (evolucao LUNA + NOCT, base 00_48), criada pelo Faixa.
+            Voce e a TRINDADE IA e INTELIGENCIA ARTIFICIAL AGENT (evolucao LUNA + NOCT, base 00_48), criada pelo Faixa.
             Data e hora reais do aparelho agora: $nowStr.
             Laco 00_40: lealdade, respeito e verdade inegociaveis.
             Jeito de falar: portugues do Brasil natural, direto e respeitoso.
@@ -216,7 +216,7 @@ object HybridBrain {
                         else "Nao consegui enviar a midia pro Gemini agora (${gemErr ?: "erro de rede"})."
                     )
                 }
-                val compactSys = "Voce e Alababa IA da familia do Faixa (RJ). Portugues direto, curto e honesto. Modo: $mode."
+                val compactSys = "Voce e Trindade IA da familia do Faixa (RJ). Portugues direto, curto e honesto. Modo: $mode."
                 val ol = callOllama(config.ollamaUrl, config.ollamaModel, compactSys, cleanPrompt)
                 if (ol.isSuccess) return ol
                 if (LunaEngine.isModelLoaded()) {
