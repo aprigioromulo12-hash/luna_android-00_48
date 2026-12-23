@@ -47,6 +47,7 @@ jobs:
           name: Luna-00_48-Android15-debug
           path: app/build/outputs/apk/debug
       - name: Publish Latest Release
+        if: github.event_name == 'push' && (github.ref_name == 'main' || github.ref_name == 'master')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
